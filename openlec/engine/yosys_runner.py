@@ -53,6 +53,8 @@ class YosysRunner:
                 [self.yosys_bin, "-s", script_path],
                 check=False,  # the return code is handled below, keeping stdout
                 capture_output=True,
+                # No console window per Yosys call when run from the desktop app.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 text=True,
                 timeout=self.timeout_seconds,
             )

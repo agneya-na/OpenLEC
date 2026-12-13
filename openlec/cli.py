@@ -13,9 +13,8 @@ from openlec.config import OpenLECConfig, load_config_file
 from openlec.engine.design_source import (
     DesignSource,
     DesignSourceError,
-    FileList,
-    parse_define,
-    parse_filelist,
+    collect_source,
+    is_plain,
 )
 from openlec.engine.yosys_runner import YosysRunner
 
@@ -86,36 +85,12 @@ def _build_source(
     args: argparse.Namespace,
 ) -> DesignSource | None:
     """Merge direct files and file lists for one side, plus the shared -I/-D/--sv."""
-    for f in files:
-        if not Path(f).exists():
-            raise _UsageError(f"{label} file not found: {f}")
-    merged = FileList(files=[Path(f) for f in files])
-    lists = [(f, False) for f in filelists] + [(f, True) for f in filelists_rel]
-    for spec, relative_to_list in lists:
-        fl = parse_filelist(spec, relative_to_list=relative_to_list)
-        merged.files += fl.files
-        merged.include_dirs += fl.include_dirs
-        merged.defines.update(fl.defines)
-        for opt in fl.ignored:
-            print(f"openlec: warning: {spec}: ignoring unsupported option '{opt}'",
-                  file=sys.stderr)
-    if not merged.files:
-        return None
-    defines = dict(merged.defines)
-    for item in args.defines:  # command-line -D overrides file-list defines
-        name, value = parse_define(item)
-        defines[name] = value
-    source = DesignSource.from_paths(
-        merged.files, [*args.include_dirs, *merged.include_dirs], defines, sv=args.sv
+    source, warnings = collect_source(
+        label, files, filelists, filelists_rel, args.include_dirs, args.defines, args.sv
     )
-    for kind, path in source.missing():
-        raise _UsageError(f"{label} {kind} not found: {path}")
-    source.read_script()  # validate include dirs and defines up front
+    for warning in warnings:
+        print(f"openlec: warning: {warning}", file=sys.stderr)
     return source
-
-
-def _is_plain(source: DesignSource) -> bool:
-    return len(source.files) == 1 and not (source.include_dirs or source.defines or source.sv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -155,9 +130,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout_seconds=file_cfg.get("timeout_seconds"),
     )
     ctx = config.to_context()
-    if not _is_plain(golden):
+    if not is_plain(golden):
         ctx.golden_source = golden
-    if revised is not None and not _is_plain(revised):
+    if revised is not None and not is_plain(revised):
         ctx.revised_source = revised
     runner = YosysRunner(config.yosys_exec, timeout_seconds=config.timeout_seconds)
     report = AgenticOrchestrator(ctx, runner).run_verification_flow()
