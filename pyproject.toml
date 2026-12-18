@@ -20,6 +20,9 @@ dependencies = [
 [project.scripts]
 openlec = "openlec.cli:main"
 
+[project.gui-scripts]
+openlec-gui = "openlec.desktop.app:main"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["openlec*"]

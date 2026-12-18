@@ -150,6 +150,56 @@ class DesignSource:
 NetlistLike = str | Path | DesignSource
 
 
+def is_plain(source: DesignSource) -> bool:
+    """One file and no options: equivalent to passing that path directly."""
+    return len(source.files) == 1 and not (source.include_dirs or source.defines or source.sv)
+
+
+def collect_source(
+    label: str,
+    files: Iterable[str | Path],
+    filelists: Iterable[str | Path] = (),
+    filelists_rel: Iterable[str | Path] = (),
+    include_dirs: Iterable[str | Path] = (),
+    defines: Iterable[str] = (),
+    sv: bool = False,
+) -> tuple[DesignSource | None, list[str]]:
+    """Build one side's DesignSource from files, file lists and shared options.
+
+    ``filelists`` use ``-f`` path rules, ``filelists_rel`` use ``-F`` rules.
+    ``defines`` are ``NAME[=VALUE]`` strings and override file-list macros.
+    Returns ``(None, warnings)`` when no files were given at all. Raises
+    DesignSourceError (messages start with ``label``) for missing files or
+    include directories and for invalid options. Used by the CLI and the GUI.
+    """
+    paths = [Path(f) for f in files]
+    for f in paths:
+        if not f.exists():
+            raise DesignSourceError(f"{label} file not found: {f}")
+    merged = FileList(files=paths)
+    warnings: list[str] = []
+    lists = [(Path(f), False) for f in filelists] + [(Path(f), True) for f in filelists_rel]
+    for spec, relative_to_list in lists:
+        fl = parse_filelist(spec, relative_to_list=relative_to_list)
+        merged.files += fl.files
+        merged.include_dirs += fl.include_dirs
+        merged.defines.update(fl.defines)
+        warnings += [f"{spec}: ignoring unsupported option '{opt}'" for opt in fl.ignored]
+    if not merged.files:
+        return None, warnings
+    macros = dict(merged.defines)
+    for item in defines:
+        name, value = parse_define(item)
+        macros[name] = value
+    source = DesignSource.from_paths(
+        merged.files, [*include_dirs, *merged.include_dirs], macros, sv=sv
+    )
+    for kind, path in source.missing():
+        raise DesignSourceError(f"{label} {kind} not found: {path}")
+    source.read_script()  # validate include dirs and defines up front
+    return source, warnings
+
+
 def as_source(netlist: NetlistLike) -> DesignSource:
     """Accept a single path wherever a DesignSource is expected."""
     if isinstance(netlist, DesignSource):

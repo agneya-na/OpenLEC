@@ -86,7 +86,10 @@ OpenLEC/
 │   ├── config.py
 │   ├── models/
 │   ├── engine/
-│   └── agents/
+│   ├── agents/
+│   └── desktop/        # Tkinter desktop app (openlec-gui / OpenLEC.exe)
+├── packaging/          # PyInstaller entry point + requirements for OpenLEC.exe
+├── scripts/            # build_windows_exe.ps1
 ├── examples/
 │   ├── designs/        # includes sv/: multi-file SystemVerilog example + file list
 │   ├── upf/
@@ -97,6 +100,8 @@ OpenLEC/
     ├── conftest.py
     ├── test_lec_engine.py
     ├── test_engine_passes.py
+    ├── test_design_source.py
+    ├── test_desktop.py
     └── test_upf_parser.py
 ```
 
@@ -212,6 +217,30 @@ Example: a SystemVerilog design split across files with a shared include:
 ```bash
 openlec -F examples/designs/sv/accum_top.f --top accum_top
 ```
+
+### Method 3: Desktop app (Windows `OpenLEC.exe`)
+
+OpenLEC also has a desktop window: add golden and revised files or `.f` file lists,
+set the top module (or click **Detect**), include directories, defines, UPF and budgets,
+then click **Run verification** (or press F5). Results show a PASS/FAIL verdict, the
+UPF checks, metrics, optimization steps, the counterexample and the full report, which
+you can save. The last-used inputs are remembered.
+
+- From a Python install: `openlec-gui` (or `python -m openlec.desktop`).
+- As a single Windows executable: build `dist\OpenLEC.exe` (about 20 MB, Python included):
+
+  ```powershell
+  .\.venv\Scripts\Activate.ps1
+  .\scripts\build_windows_exe.ps1
+  ```
+
+  CI also builds it on every push and pull request (`OpenLEC-windows` artifact).
+
+The app does not include Yosys. Install it separately, for example the
+[OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) for Windows
+extracted to `%USERPROFILE%\oss-cad-suite`. The app finds Yosys there or on `PATH`
+automatically, or you can pick `yosys.exe` under **Yosys**.
+`OpenLEC.exe --run-last` reopens the app and re-runs the last check.
 
 ---
 

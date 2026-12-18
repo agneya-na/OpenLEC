@@ -38,6 +38,7 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
 | Layer | Modules | Responsibility |
 |---|---|---|
 | CLI | `cli.py`, `config.py` | Argument parsing, YAML config merge, exit codes (0 pass / 1 fail / 2 usage) |
+| Desktop app | `desktop/app.py`, `desktop/model.py` | Tkinter window (`openlec-gui`, `OpenLEC.exe`); `model.py` builds the same flow as the CLI (`collect_source` → `VerificationContext` → orchestrator) and is tested without a window |
 | Orchestration | `agents/orchestrator.py` | Fixed agent pipeline, halt semantics, always-on reporting |
 | Agents | `agents/*_agent.py` | One verification concern per agent; mutates shared `VerificationContext` |
 | Engine | `engine/*.py` | Yosys subprocess, SAT LEC, UPF parse/check, estimators, passes |

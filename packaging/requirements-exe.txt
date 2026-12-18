@@ -1,0 +1,2 @@
+# Extra requirement for building OpenLEC.exe (scripts/build_windows_exe.ps1).
+pyinstaller==6.22.3
