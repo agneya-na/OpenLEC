@@ -196,7 +196,7 @@ class TestOptimizationAgent:
                 return 7
 
         agent.optimizer = _Opt()
-        agent.lec = _Lec()
+        agent._lec_engine = lambda ctx: _Lec()  # type: ignore[method-assign]
         agent.timing = _Est(delay)
         agent.power = _Est(power)
         return agent

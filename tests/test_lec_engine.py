@@ -11,7 +11,7 @@ import pytest
 
 from openlec.engine.lec_engine import LECEngine
 from openlec.engine.yosys_runner import YosysError
-from openlec.models.lec_result import LECVerdict
+from openlec.models.lec_result import LECVerdict, ResetSpec
 
 requires_yosys = pytest.mark.skipif(
     shutil.which("yosys") is None,
@@ -83,9 +83,9 @@ class _ScriptedRunner:
         return out
 
 
-def _check(*outputs, golden="g.v", revised="r.v"):
+def _check(*outputs, golden="g.v", revised="r.v", reset=None):
     runner = _ScriptedRunner(*outputs)
-    result = LECEngine(runner).run_equivalence_check(golden, revised, "top")
+    result = LECEngine(runner, reset=reset).run_equivalence_check(golden, revised, "top")
     return result, runner
 
 
@@ -156,6 +156,38 @@ def test_script_quotes_paths_and_isolates_designs():
     assert script.index("design -stash gold") < script.index('read_verilog "my designs/r.v"')
     assert "design -stash gate" in script
     assert "flatten" in script
+
+
+def test_refute_script_asserts_reset_in_first_cycle():
+    high = LECEngine(reset=ResetSpec("rst"))._refute_script("g.v", "r.v", "top")
+    low = LECEngine(reset=ResetSpec("rst_n", active_high=False))._refute_script(
+        "g.v", "r.v", "top"
+    )
+
+    assert "-set-at 1 in_rst 1 -prove-skip 1" in high
+    assert "-set-at 1 in_rst_n 0 -prove-skip 1" in low
+    assert "-set-at" not in LECEngine()._refute_script("g.v", "r.v", "top")
+
+
+def test_reset_spec_and_depth_are_validated():
+    with pytest.raises(ValueError):
+        ResetSpec("rst; shell")
+    with pytest.raises(ValueError):
+        LECEngine(bmc_depth=1, reset=ResetSpec("rst"))
+
+
+def test_proof_with_reset_still_runs_base_case_check():
+    result, runner = _check(PROVEN_LOG, BMC_PASS_LOG, reset=ResetSpec("rst"))
+
+    assert len(runner.scripts) == 2  # induction proof + bounded check from reset
+    assert result.verdict is LECVerdict.EQUIVALENT
+
+
+def test_proof_with_reset_but_reset_mismatch_is_nonequivalent():
+    result, _ = _check(PROVEN_LOG, BMC_FAIL_LOG, reset=ResetSpec("rst"))
+
+    assert result.verdict is LECVerdict.NONEQUIVALENT
+    assert "after reset" in result.message
 
 
 def test_refute_script_models_undef_with_ignore_gold_x():
@@ -252,6 +284,52 @@ def test_lec_wrong_reset_value_is_nonequivalent(tmp_path, golden_text, revised_t
 
     assert result.verdict is LECVerdict.NONEQUIVALENT, result.message
     assert result.counterexample
+
+
+INVERTED_REG = """\
+module top(input clk, input rst, input en, input d, output q);
+    reg qn;
+    always @(posedge clk or posedge rst)
+        if (rst)     qn <= 1'b1;
+        else if (en) qn <= ~d;
+    assign q = ~qn;
+endmodule
+"""
+
+
+@requires_yosys
+def test_lec_with_reset_equivalent_and_nonequivalent(tmp_path):
+    golden = _write(tmp_path, "g.v", ENABLE_REG)
+    same = _write(tmp_path, "same.v", INVERTED_REG)  # same behaviour, inverted storage
+    wrong = _write(tmp_path, "wrong.v", ENABLE_REG.replace("q <= 1'b0", "q <= 1'b1"))
+    engine = LECEngine(reset=ResetSpec("rst"))
+
+    assert engine.run_equivalence_check(golden, same, "top").verdict is LECVerdict.EQUIVALENT
+    result = engine.run_equivalence_check(golden, wrong, "top")
+    assert result.verdict is LECVerdict.NONEQUIVALENT
+    assert "reset 'rst'" in result.message
+
+
+@requires_yosys
+def test_lec_with_active_low_reset(tmp_path):
+    golden_text = ENABLE_REG.replace("posedge rst", "negedge rst_n").replace(
+        "if (rst)", "if (!rst_n)").replace("input rst", "input rst_n")
+    golden = _write(tmp_path, "g.v", golden_text)
+    wrong = _write(tmp_path, "r.v", golden_text.replace("q <= 1'b0", "q <= 1'b1"))
+    engine = LECEngine(reset=ResetSpec("rst_n", active_high=False))
+
+    assert engine.run_equivalence_check(golden, golden, "top").verdict is LECVerdict.EQUIVALENT
+    assert engine.run_equivalence_check(golden, wrong, "top").verdict is LECVerdict.NONEQUIVALENT
+
+
+@requires_yosys
+def test_lec_unknown_reset_port_is_reported(tmp_path):
+    rtl = _write(tmp_path, "g.v", ENABLE_REG)
+
+    result = LECEngine(reset=ResetSpec("nope")).run_equivalence_check(rtl, rtl, "top")
+
+    assert result.verdict is LECVerdict.ABORT
+    assert "Reset port 'nope' not found" in result.message
 
 
 @requires_yosys

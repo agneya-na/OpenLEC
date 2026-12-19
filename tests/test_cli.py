@@ -94,6 +94,26 @@ def test_revised_from_config_file(tmp_path, monkeypatch):
     assert _FakeOrchestrator.last_ctx.revised_file.resolve() == syn.resolve()
 
 
+def test_reset_and_bmc_depth_reach_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "AgenticOrchestrator", _FakeOrchestrator)
+
+    cli.main([str(_rtl(tmp_path)), "--top", "good", "--reset", "rst_n",
+              "--reset-active-low", "--bmc-depth", "20"])
+
+    ctx = _FakeOrchestrator.last_ctx
+    assert (ctx.reset_signal, ctx.reset_active_low, ctx.bmc_depth) == ("rst_n", True, 20)
+    assert ctx.reset_spec().asserted == 0
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--bmc-depth", "0"], ["--reset", "rst", "--bmc-depth", "1"], ["--reset-active-low"]],
+)
+def test_bad_lec_options_are_usage_errors(tmp_path, capsys, extra):
+    assert cli.main([str(_rtl(tmp_path)), "--top", "top", *extra]) == 2
+    assert "openlec: error:" in capsys.readouterr().err
+
+
 def test_single_plain_file_keeps_path_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "AgenticOrchestrator", _FakeOrchestrator)
 

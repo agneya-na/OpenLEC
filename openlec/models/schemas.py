@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from openlec.models.lec_result import LECResult
+from openlec.models.lec_result import LECResult, ResetSpec
 from openlec.models.metrics import DesignMetrics
 from openlec.models.optimization_step import OptimizationStep, StepVerdict
 from openlec.models.upf_models import UPFCheckResult, UPFIntent
@@ -31,6 +31,10 @@ class VerificationContext:
     delay_budget_ns: float = 10.0
     power_budget_uw: float = 1000.0
     verbose: bool = False
+    # LEC options: bounded-check depth, and the reset that starts it.
+    bmc_depth: int = 10
+    reset_signal: str | None = None
+    reset_active_low: bool = False
 
     # Produced along the flow
     upf_intent: UPFIntent | None = None
@@ -44,6 +48,11 @@ class VerificationContext:
     halted: bool = False
     halt_reason: str = ""
     report: VerificationReport | None = None
+
+    def reset_spec(self) -> ResetSpec | None:
+        if not self.reset_signal:
+            return None
+        return ResetSpec(self.reset_signal, active_high=not self.reset_active_low)
 
     def halt(self, reason: str) -> None:
         self.halted = True

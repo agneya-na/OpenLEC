@@ -61,7 +61,10 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    flattened, then the `equiv_make/simple/induct/status` flow tries to prove
    every compare point. If points stay unproven, a miter of the two designs is
    bounded-model-checked (`sat -seq N -enable_undef`, all-zero initial state) to look for a
-   concrete counterexample. `NONEQUIVALENT` (counterexample found) halts;
+   concrete counterexample. With `--reset`, that check asserts the reset in
+   cycle 1 instead of starting from all-zero, and it also runs after a
+   successful proof as the base case that `equiv_induct` does not check.
+   `NONEQUIVALENT` (counterexample found) halts;
    `ABORT` (setup error, timeout, or unproven without a counterexample) and
    `INCONCLUSIVE` (no compare points) are recorded but do not halt — the final
    verdict still fails.

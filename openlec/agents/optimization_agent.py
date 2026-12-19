@@ -19,13 +19,16 @@ class OptimizationAgent(BaseAgent):
     def __init__(self, runner: YosysRunner | None = None) -> None:
         self.runner = runner or YosysRunner()
         self.optimizer = Optimizer(self.runner)
-        self.lec = LECEngine(self.runner)
         self.timing = TimingEstimator(self.runner)
         self.power = PowerEstimator(self.runner)
+
+    def _lec_engine(self, ctx: VerificationContext) -> LECEngine:
+        return LECEngine(self.runner, bmc_depth=ctx.bmc_depth, reset=ctx.reset_spec())
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         if ctx.halted:
             return ctx
+        lec_engine = self._lec_engine(ctx)
         for iteration in range(1, ctx.iterations + 1):
             pass_cmd = self.optimizer.propose(iteration)
             if pass_cmd is None:
@@ -49,7 +52,7 @@ class OptimizationAgent(BaseAgent):
                 )
                 continue
 
-            lec = self.lec.run_equivalence_check(
+            lec = lec_engine.run_equivalence_check(
                 ctx.golden_netlist or ctx.rtl_file, new_netlist, ctx.top_module
             )
             if lec.verdict is not LECVerdict.EQUIVALENT:

@@ -175,6 +175,13 @@ itself and only the optimization passes are verified. Both files must use the sa
 top module name. Gate-level netlists made of Yosys internal cells work as-is;
 netlists built from standard-cell libraries are not supported yet (no Liberty input).
 
+Sequential designs: pass the reset with `--reset <port>` (add `--reset-active-low`
+for an active-low reset). The counterexample search then asserts the reset in the
+first cycle and explores only states reachable from reset, and it also runs after
+a successful induction proof, so designs that differ right after reset (for example
+in a reset value) are reported NOT equivalent. Without `--reset`, the search starts
+from an all-zero state. `--bmc-depth N` sets how many cycles it explores (default 10).
+
 `--delay-budget` and `--power-budget` are checked against heuristic estimates
 (cell counts, not STA or Liberty power). Going over a budget prints a `Warning:`
 line in the report but never changes PASS/FAIL or the exit code. The budgets

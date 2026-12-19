@@ -69,6 +69,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--upf", default=None, help="IEEE 1801 UPF file")
     parser.add_argument("--top", required=True, help="Top module name")
+    lec = parser.add_argument_group("equivalence check")
+    lec.add_argument(
+        "--reset", default=None, metavar="PORT",
+        help="Top-level reset input. The bounded check asserts it in cycle 1, so it "
+        "explores states reachable from reset and also checks the designs agree "
+        "right after reset (e.g. reset values)",
+    )
+    lec.add_argument("--reset-active-low", action="store_true",
+                     help="The --reset port is asserted at 0 (default: 1)")
+    lec.add_argument("--bmc-depth", type=int, default=10, metavar="N",
+                     help="Cycles the counterexample search explores (default: 10)")
     parser.add_argument("--iterations", type=int, default=3, help="Optimization iterations")
     parser.add_argument("--delay-budget", type=float, default=10.0, help="Delay budget (ns)")
     parser.add_argument("--power-budget", type=float, default=1000.0, help="Power budget (uW)")
@@ -107,6 +118,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         revised = _build_source(
             "revised", revised_files, args.revised_filelists, args.revised_filelists_rel, args
         )
+        if args.bmc_depth < 1 or (args.reset and args.bmc_depth < 2):
+            raise _UsageError("--bmc-depth must be at least 1 (at least 2 with --reset)")
+        if args.reset_active_low and not args.reset:
+            raise _UsageError("--reset-active-low needs --reset")
         if args.upf and not Path(args.upf).exists():
             raise _UsageError(f"UPF file not found: {args.upf}")
     except (_UsageError, DesignSourceError) as exc:
@@ -130,6 +145,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout_seconds=file_cfg.get("timeout_seconds"),
     )
     ctx = config.to_context()
+    ctx.bmc_depth = args.bmc_depth
+    ctx.reset_signal = args.reset
+    ctx.reset_active_low = args.reset_active_low
     if not is_plain(golden):
         ctx.golden_source = golden
     if revised is not None and not is_plain(revised):
