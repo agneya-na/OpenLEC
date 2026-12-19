@@ -418,8 +418,8 @@ class OpenLECApp:
         if report.metrics is not None:
             m = report.metrics
             add("Metrics", None, "", f"delay {m.delay_ns} ns, power {m.power_uw} uW, "
-                                     f"{m.area_cells} cells")
-        for warning in result.warnings:
+                                     f"{m.area_cells} cells (estimates)")
+        for warning in [*report.warnings, *result.warnings]:
             add("Warning", False, "", warning)
 
         self.steps.delete(*self.steps.get_children())

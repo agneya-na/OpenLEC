@@ -175,6 +175,11 @@ itself and only the optimization passes are verified. Both files must use the sa
 top module name. Gate-level netlists made of Yosys internal cells work as-is;
 netlists built from standard-cell libraries are not supported yet (no Liberty input).
 
+`--delay-budget` and `--power-budget` are checked against heuristic estimates
+(cell counts, not STA or Liberty power). Going over a budget prints a `Warning:`
+line in the report but never changes PASS/FAIL or the exit code. The budgets
+still decide which optimization passes are accepted.
+
 Example: verify a Yosys-synthesized netlist against its RTL:
 
 ```bash

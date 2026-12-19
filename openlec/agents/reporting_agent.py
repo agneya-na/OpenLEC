@@ -11,15 +11,16 @@ class ReportingAgent(BaseAgent):
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         failed = self._failed_gates(ctx)
+        warnings = self._budget_warnings(ctx)
         passed = not ctx.halted and not failed
         if ctx.halted:
             summary = ctx.halt_reason
         elif passed:
-            summary = "All gates passed (LEC + UPF + budgets)."
+            summary = "All gates passed (LEC + UPF)."
         else:
             summary = "Failed gates: " + "; ".join(failed)
         ctx.report = VerificationReport(
-            passed=passed, summary=summary, lec_result=ctx.lec_result,
+            passed=passed, summary=summary, warnings=warnings, lec_result=ctx.lec_result,
             upf_checks=ctx.upf_checks, metrics=ctx.metrics, steps=ctx.steps,
             golden_file=str(ctx.golden_source or ctx.rtl_file),
             revised_file=str(
@@ -36,12 +37,23 @@ class ReportingAgent(BaseAgent):
         elif ctx.lec_result.verdict is not LECVerdict.EQUIVALENT:
             failed.append(f"LEC ({ctx.lec_result.verdict.value})")
         failed += [f"UPF {family}" for family, r in ctx.upf_checks.items() if not r.passed]
+        return failed
+
+    @staticmethod
+    def _budget_warnings(ctx: VerificationContext) -> list[str]:
+        """Delay/power over budget. These come from heuristic estimators, so they
+        are reported as warnings and never change PASS/FAIL or the exit code."""
+        warnings: list[str] = []
         m = ctx.metrics
         if m is not None and m.delay_ns > ctx.delay_budget_ns:
-            failed.append(f"timing budget ({m.delay_ns}ns > {ctx.delay_budget_ns}ns)")
+            warnings.append(
+                f"estimated delay over budget ({m.delay_ns}ns > {ctx.delay_budget_ns}ns)"
+            )
         if m is not None and m.power_uw > ctx.power_budget_uw:
-            failed.append(f"power budget ({m.power_uw}uW > {ctx.power_budget_uw}uW)")
-        return failed
+            warnings.append(
+                f"estimated power over budget ({m.power_uw}uW > {ctx.power_budget_uw}uW)"
+            )
+        return warnings
 
     @staticmethod
     def render(report: VerificationReport) -> str:

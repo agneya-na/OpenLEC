@@ -73,7 +73,9 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    rejected and the previous netlist is kept.
 6. `ReportingAgent` always runs (also on halt) and emits
    `VerificationReport.to_text()`. The run passes only if LEC is `EQUIVALENT`,
-   every UPF family passes, and the final delay/power are within budget.
+   every UPF family passes. Final delay/power over budget is listed as a
+   warning only: the estimators are heuristic, so they never change the
+   verdict or the exit code.
 
 `VerificationContext` is the single mutable state object; agents never talk to
 each other directly, only through it. This keeps agents independently testable

@@ -259,16 +259,31 @@ class TestReportingAgent:
         assert ctx.report.passed is False
         assert "FAIL" in ctx.report.to_text()
 
-    def test_over_budget_fails_report(self, tmp_path):
+    def test_over_budget_warns_but_passes(self, tmp_path):
         ctx = _ctx(tmp_path, delay_budget_ns=1.0, power_budget_uw=100.0)
         ctx.lec_result = LECResult(verdict=LECVerdict.EQUIVALENT, message="ok")
         ctx.metrics = DesignMetrics(delay_ns=2.5, power_uw=50.0, area_cells=3)
 
         ctx = ReportingAgent().execute(ctx)
 
+        assert ctx.report.passed is True
+        assert len(ctx.report.warnings) == 1
+        assert "estimated delay over budget" in ctx.report.warnings[0]
+        text = ctx.report.to_text()
+        assert "Status : PASS" in text
+        assert "Warning: estimated delay over budget" in text
+
+    def test_over_budget_does_not_hide_lec_failure(self, tmp_path):
+        ctx = _ctx(tmp_path, delay_budget_ns=1.0, power_budget_uw=1.0)
+        ctx.lec_result = LECResult(verdict=LECVerdict.ABORT, message="unproven")
+        ctx.metrics = DesignMetrics(delay_ns=2.5, power_uw=50.0, area_cells=3)
+
+        ctx = ReportingAgent().execute(ctx)
+
         assert ctx.report.passed is False
-        assert "timing budget" in ctx.report.summary
-        assert "power budget" not in ctx.report.summary
+        assert "LEC (Abort)" in ctx.report.summary
+        assert "budget" not in ctx.report.summary
+        assert len(ctx.report.warnings) == 2
 
     def test_inconclusive_lec_fails_report(self, tmp_path):
         ctx = _ctx(tmp_path)

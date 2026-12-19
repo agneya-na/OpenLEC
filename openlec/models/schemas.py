@@ -56,6 +56,8 @@ class VerificationReport:
 
     passed: bool
     summary: str
+    # Non-blocking notes, e.g. heuristic delay/power estimates over budget.
+    warnings: list[str] = field(default_factory=list)
     lec_result: LECResult | None = None
     upf_checks: dict[str, UPFCheckResult] = field(default_factory=dict)
     metrics: DesignMetrics | None = None
@@ -79,6 +81,7 @@ class VerificationReport:
             f"Status : {'PASS' if self.passed else 'FAIL'}",
             f"Summary: {self.summary}",
         ]
+        lines += [f"Warning: {w}" for w in self.warnings]
         if self.golden_file:
             lines.append(f"Golden : {self.golden_file}")
             lines.append(f"Revised: {self.revised_file or self.golden_file}")
@@ -97,6 +100,7 @@ class VerificationReport:
             lines.append(
                 f"Metrics: delay={self.metrics.delay_ns}ns "
                 f"power={self.metrics.power_uw}uW cells={self.metrics.area_cells}"
+                " (heuristic estimates)"
             )
         if self.steps:
             lines.append("-" * 62)
