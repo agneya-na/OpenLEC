@@ -130,7 +130,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends yosys \
             cmake g++ make autoconf automake libtool tcl-dev swig bison flex \
-            libeigen3-dev zlib1g-dev
+            libfl-dev libeigen3-dev zlib1g-dev
       - name: Cache OpenSTA
         id: cache-sta
         uses: actions/cache@v6
