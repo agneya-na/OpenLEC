@@ -34,6 +34,14 @@ EQY 11:40:11 [c] run: Execution of strategy 'sby' on partition 'top.y' encounter
 ERROR: A problem occurred during equivalence check.
 """
 
+# Newer EQY (OSS CAD Suite 2024+) words a disproved partition differently.
+NEW_CEX_LOG = """\
+EQY 11:54:36 [run] run: Could not prove equivalence of partition 'top.f' using strategy 'sby': partitions not equivalent
+EQY 11:54:36 [run] Failed to prove equivalence for 1/1 partitions:
+EQY 11:54:36 [run] Failed to prove equivalence of partition top.f
+EQY 11:54:36 [run] DONE (FAIL, rc=2)
+"""
+
 
 class TestParse:
     def test_all_partitions_proven_is_equivalent(self):
@@ -47,6 +55,33 @@ class TestParse:
 
         assert result.verdict is LECVerdict.NONEQUIVALENT
         assert "counter.out" in result.message
+
+    def test_new_eqy_not_equivalent_message_is_nonequivalent(self):
+        result = EqyEngine.parse(2, NEW_CEX_LOG)
+
+        assert result.verdict is LECVerdict.NONEQUIVALENT
+        assert "top.f" in result.message
+
+    def test_fail_status_file_is_nonequivalent(self, tmp_path):
+        # SBY found a model but could not write the trace: the strategy status
+        # says ERROR, SBY's own status says FAIL.
+        strategy = tmp_path / "run" / "strategies" / "top.f" / "sby"
+        (strategy / "top.f").mkdir(parents=True)
+        (strategy / "status").write_text("ERROR\n")
+        (strategy / "top.f" / "status").write_text("FAIL 3 0\n")
+        log = "EQY [run] Failed to prove equivalence of partition top.f\nDONE (FAIL, rc=2)\n"
+
+        result = EqyEngine.parse(2, log, tmp_path)
+
+        assert result.verdict is LECVerdict.NONEQUIVALENT
+
+    def test_unknown_status_file_is_abort(self, tmp_path):
+        strategy = tmp_path / "run" / "strategies" / "top.f" / "sby"
+        strategy.mkdir(parents=True)
+        (strategy / "status").write_text("UNKNOWN\n")
+        log = "EQY [run] Failed to prove equivalence of partition top.f\n"
+
+        assert EqyEngine.parse(2, log, tmp_path).verdict is LECVerdict.ABORT
 
     def test_error_without_model_is_abort(self):
         result = EqyEngine.parse(1, ERROR_LOG)
@@ -174,7 +209,7 @@ def test_eqy_finds_bug_deeper_than_the_bounded_search(tmp_path):
     eqy = EqyEngine().run_equivalence_check(golden, revised, "top")
 
     assert native.verdict is LECVerdict.ABORT
-    assert eqy.verdict is LECVerdict.NONEQUIVALENT, eqy.message
+    assert eqy.verdict is LECVerdict.NONEQUIVALENT, eqy.yosys_log
 
 
 @requires_eqy

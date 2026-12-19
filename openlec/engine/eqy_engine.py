@@ -32,6 +32,11 @@ DEFAULT_EQY_ENGINE = "abc pdr"
 _PROVED_PART_RE = re.compile(r"Successfully proved equivalence of partition (\S+)")
 _FAILED_PART_RE = re.compile(r"Failed to prove equivalence of partition (\S+)")
 _ENGINE_FAIL_RE = re.compile(r"Execution of strategy '[^']+' on partition '([^']+)'|returned FAIL")
+# Newer EQY (2024+) reports a disproved partition with this line.
+_NOT_EQUIV_RE = re.compile(
+    r"Could not prove equivalence of partition '([^']+)' using strategy '[^']+': "
+    r"partitions not equivalent"
+)
 _ALL_PROVED = "Successfully proved designs equivalent"
 
 
@@ -116,7 +121,9 @@ class EqyEngine:
                 compare_points=len(proved),
                 yosys_log=log,
             )
-        if "returned FAIL" in log:
+        disproved = _disproved_partitions(log, workdir)
+        failed = sorted(set(failed) | disproved)
+        if disproved or "returned FAIL" in log:
             return LECResult(
                 verdict=LECVerdict.NONEQUIVALENT,
                 message=(
@@ -138,6 +145,30 @@ class EqyEngine:
             compare_points=len(proved) + len(failed),
             abort_points=max(len(failed), 1),
         )
+
+
+def _disproved_partitions(log: str, workdir: Path | None) -> set[str]:
+    """Partitions a solver showed to differ (FAIL), from the log and status files.
+
+    Each strategy writes ``strategies/<partition>/<strategy>/status``. When
+    SBY finds a counterexample but cannot write the trace (no Yices), that
+    file says ERROR while SBY's own ``<partition>/status`` still says FAIL.
+    """
+    names = set(_NOT_EQUIV_RE.findall(log))
+    if workdir is None:
+        return names
+    for status in Path(workdir).glob("run/strategies/*/*/status"):
+        partition = status.parent.parent.name
+        inner = status.parent / partition / "status"
+        for path in (status, inner):
+            try:
+                words = path.read_text(errors="replace").split()
+            except OSError:
+                continue
+            if words and words[0] == "FAIL":
+                names.add(partition)
+                break
+    return names
 
 
 def _failing_partitions(log: str) -> set[str]:
