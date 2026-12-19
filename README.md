@@ -41,6 +41,7 @@ OpenLEC is **Python-first and modular**: each step of the flow is a small agent 
 - **Tapeout-Oriented Design:** Built to evolve toward real low-power signoff-style flows.
 
 ### 🎉 News
+- **[2026-12]** ⏱️ Added [EQY](https://github.com/YosysHQ/eqy) as a second equivalence engine, Liberty input for standard-cell netlists, and OpenSTA timing and power.
 - **[2026-08]** 🚀 Released **OpenLEC v0.1.0** with Python agentic orchestrator and SAT-based LEC flow integration.
 - **[2026-07]** 🛡️ Added initial UPF (IEEE 1801) structural parser and isolation checks.
 
@@ -58,13 +59,13 @@ OpenLEC is **Python-first and modular**: each step of the flow is a small agent 
 
 ## 🏗 Architecture
 
-OpenLEC is designed as an SDK-like infrastructure for AI-integrated EDA verification development:
+OpenLEC is designed as an SDK-like infrastructure for building verification flows on top of open-source EDA tools:
 
 - **Infrastructure Layer:** Data models, configuration manager, and external tool interfaces.
 - **Agent Layer:** Parsing, equivalence, power-intent, timing, power, optimization, and reporting agents.
-- **Engine Layer:** LEC flow, UPF parser/checker, and estimation/optimization components.
+- **Engine Layer:** LEC flows (built-in Yosys flow and EQY), UPF parser/checker, Liberty mapping and OpenSTA timing/power, and optimization components.
 
-> **Why Python-first?** It enables rapid prototyping, LLM integration, and transparent experimentation compared to legacy-heavy toolchains.
+> **Why Python-first?** It enables rapid prototyping and transparent experimentation compared to legacy-heavy toolchains.
 
 ---
 
@@ -80,7 +81,7 @@ OpenLEC/
 ├── Dockerfile
 ├── Makefile
 ├── config/
-├── docs/
+├── docs/               # ARCHITECTURE.md, UPF_SUPPORT.md, quickstart.md
 ├── openlec/
 │   ├── __init__.py
 │   ├── cli.py
@@ -93,6 +94,7 @@ OpenLEC/
 ├── scripts/            # build_windows_exe.ps1
 ├── examples/
 │   ├── designs/        # includes sv/: multi-file SystemVerilog example + file list
+│   ├── liberty/        # small demo standard-cell library (not a real process)
 │   ├── upf/
 │   └── run_demo.py
 └── tests/
@@ -103,6 +105,8 @@ OpenLEC/
     ├── test_engine_passes.py
     ├── test_design_source.py
     ├── test_desktop.py
+    ├── test_eqy_engine.py
+    ├── test_sta.py
     └── test_upf_parser.py
 ```
 
@@ -112,20 +116,9 @@ OpenLEC/
 
 Before running OpenLEC, set up the runtime environment using one of the methods below.
 
-### Method 1: Docker (Recommended)
+### Method 1: Local Installation (Recommended)
 
-```bash
-docker run -it --rm openlec/base:latest bash
-
-# Inside the container
-git clone https://github.com/agneya-na/OpenLEC.git && cd OpenLEC
-pip install -e .
-openlec --help
-```
-
-### Method 2: Local Installation
-
-Requires Python 3.10+ and Yosys available on your host.
+Requires Python 3.10+ and Yosys on your host. EQY and OpenSTA are optional (see below).
 
 ```bash
 # Ubuntu/Debian example
@@ -143,6 +136,37 @@ pip install -e .
 
 # Verify
 openlec --help
+```
+
+**Optional: EQY** (second equivalence engine). EQY, SymbiYosys and their solvers
+come with the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases):
+download the archive for your platform, extract it, and run
+`source oss-cad-suite/environment` before `openlec`. It also contains a newer Yosys.
+
+**Optional: OpenSTA** (real timing and power with `--liberty`). OpenSTA is built
+from source together with CUDD; these are the steps CI uses on Ubuntu 24.04:
+
+```bash
+sudo apt-get install -y cmake g++ make autoconf automake libtool tcl-dev swig \
+  bison flex libfl-dev libeigen3-dev zlib1g-dev
+git clone https://github.com/cuddorg/cudd.git && cd cudd
+touch aclocal.m4 && touch Makefile.in configure config.h.in   # skip autotools re-runs
+./configure --prefix="$HOME/cudd" && make -j"$(nproc)" install && cd ..
+git clone https://github.com/parallaxsw/OpenSTA.git
+cmake -S OpenSTA -B OpenSTA/build -DCMAKE_BUILD_TYPE=Release -DCUDD_DIR="$HOME/cudd"
+cmake --build OpenSTA/build -j"$(nproc)"
+sudo cp OpenSTA/build/sta /usr/local/bin/   # or pass --sta PATH to openlec
+```
+
+### Method 2: Docker
+
+The image has OpenLEC and Ubuntu's Yosys 0.33, but not EQY or OpenSTA. Build it
+from the repository, then run `openlec` on files in the current folder:
+
+```bash
+git clone https://github.com/agneya-na/OpenLEC.git && cd OpenLEC
+docker build -t openlec .
+docker run --rm -v "$PWD:/work" openlec examples/designs/counter.v --top counter --reset rst
 ```
 
 ---
@@ -168,6 +192,13 @@ openlec <rtl_file> \
   --delay-budget 10.0 \
   --power-budget 1000 \
   -v
+```
+
+Example: verify a Yosys-synthesized netlist against its RTL:
+
+```bash
+yosys -p "read_verilog examples/designs/counter.v; synth -top counter; write_verilog -noattr counter_syn.v"
+openlec examples/designs/counter.v --revised counter_syn.v --top counter
 ```
 
 `<rtl_file>` is the golden design. `--revised` is the design to check against it,
@@ -239,13 +270,6 @@ openlec examples/designs/counter.v --revised counter_cells.v --top counter --lib
 `examples/liberty/openlec_demo.lib` is a small made-up library for tests and
 examples, not a real process. OpenSTA is built from source (see its README);
 CI builds a pinned version in the `OpenSTA timing` job.
-
-Example: verify a Yosys-synthesized netlist against its RTL:
-
-```bash
-yosys -p "read_verilog examples/designs/counter.v; synth -top counter; write_verilog -noattr counter_syn.v"
-openlec examples/designs/counter.v --revised counter_syn.v --top counter
-```
 
 ### Multi-file and SystemVerilog designs
 
@@ -320,7 +344,9 @@ automatically, or you can pick `yosys.exe` under **Yosys**.
 - Read simulation activity (VCD/SAIF) for power.
 - Add multi-file netlist partitioning and distributed checks.
 - Improve reporting outputs (HTML/PDF).
-- Integrate local open-source LLM workflows for failure diagnosis.
+- Agentic AI layer (planned direction): LLM agents that plan the verification flow,
+  explain counterexamples in terms of RTL lines, and propose optimizations that the
+  LEC, timing and power gates then verify. Local open-source models supported.
 
 ---
 
@@ -357,7 +383,7 @@ If you use OpenLEC in research or tapeout flows, please cite:
 
 ```bibtex
 @software{openlec2026,
-  title={OpenLEC: An Open-source Agentic AI Infrastructure for Low-Power LEC and UPF Verification},
+  title={OpenLEC: Open-source Infrastructure for Low-Power LEC and UPF Verification},
   author={OpenLEC Contributors},
   year={2026},
   publisher={GitHub},

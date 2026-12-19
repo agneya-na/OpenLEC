@@ -64,21 +64,27 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    concrete counterexample. With `--reset`, that check asserts the reset in
    cycle 1 instead of starting from all-zero, and it also runs after a
    successful proof as the base case that `equiv_induct` does not check.
+   With `--engine eqy` (or `auto`, when the built-in flow is inconclusive and
+   EQY is installed) the check runs in `EqyEngine` instead: EQY partitions the
+   designs and proves each partition with SymbiYosys (`abc pdr`, unbounded).
+   With `--liberty`, standard cells are read as the logic of their Liberty
+   `function`/`ff` groups.
    `NONEQUIVALENT` (counterexample found) halts;
    `ABORT` (setup error, timeout, or unproven without a counterexample) and
    `INCONCLUSIVE` (no compare points) are recorded but do not halt — the final
    verdict still fails.
-4. `TimingAgent` / `PowerAgent` fill `DesignMetrics` from the Yosys
-   `stat -json` cell/register counts (heuristic estimators until
-   OpenSTA/Liberty integration lands).
+4. `TimingAgent` / `PowerAgent` fill `DesignMetrics`. With `--liberty`, the
+   design is mapped to the library's cells and timed with OpenSTA (`StaEngine`:
+   worst slack, critical path, power at a fixed input activity, area). Without
+   it, or when OpenSTA is missing or fails (the report says why), they use
+   heuristic estimates from Yosys `stat -json` cell/register counts.
 5. `OptimizationAgent` proposes synthesis passes; a pass is accepted only if the
    LEC gate passes **and** metrics stay within budget; otherwise the step is
    rejected and the previous netlist is kept.
 6. `ReportingAgent` always runs (also on halt) and emits
    `VerificationReport.to_text()`. The run passes only if LEC is `EQUIVALENT`,
    every UPF family passes. Final delay/power over budget is listed as a
-   warning only: the estimators are heuristic, so they never change the
-   verdict or the exit code.
+   warning only: budgets never change the verdict or the exit code.
 
 `VerificationContext` is the single mutable state object; agents never talk to
 each other directly, only through it. This keeps agents independently testable
