@@ -53,8 +53,9 @@ See `examples/upf/counter.upf` (minimal) and `examples/upf/mac_unit.upf`
 * `set_power_state` transitions and simstate/standby semantics
 * UPF 1801-2015/2018 refinement constructs
 
-These map to the roadmap items "Full UPF command coverage" and
-"Real timing/power estimator integration (OpenSTA + Liberty + activity/VCD)".
+These map to the roadmap items "Expand UPF command coverage" and "Check the
+synthesized netlist against the UPF". OpenSTA timing and power with Liberty
+files are available (`--liberty`); simulation activity (VCD/SAIF) is not yet.
 
 ## Conformal cross-reference
 
