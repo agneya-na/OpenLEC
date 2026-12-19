@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from openlec.models.lec_result import LECResult
+from openlec.models.lec_result import LECResult, ResetSpec
 from openlec.models.metrics import DesignMetrics
 from openlec.models.optimization_step import OptimizationStep, StepVerdict
 from openlec.models.upf_models import UPFCheckResult, UPFIntent
@@ -31,6 +31,10 @@ class VerificationContext:
     delay_budget_ns: float = 10.0
     power_budget_uw: float = 1000.0
     verbose: bool = False
+    # LEC options: bounded-check depth, and the reset that starts it.
+    bmc_depth: int = 10
+    reset_signal: str | None = None
+    reset_active_low: bool = False
 
     # Produced along the flow
     upf_intent: UPFIntent | None = None
@@ -45,6 +49,11 @@ class VerificationContext:
     halt_reason: str = ""
     report: VerificationReport | None = None
 
+    def reset_spec(self) -> ResetSpec | None:
+        if not self.reset_signal:
+            return None
+        return ResetSpec(self.reset_signal, active_high=not self.reset_active_low)
+
     def halt(self, reason: str) -> None:
         self.halted = True
         self.halt_reason = reason
@@ -56,6 +65,8 @@ class VerificationReport:
 
     passed: bool
     summary: str
+    # Non-blocking notes, e.g. heuristic delay/power estimates over budget.
+    warnings: list[str] = field(default_factory=list)
     lec_result: LECResult | None = None
     upf_checks: dict[str, UPFCheckResult] = field(default_factory=dict)
     metrics: DesignMetrics | None = None
@@ -79,6 +90,7 @@ class VerificationReport:
             f"Status : {'PASS' if self.passed else 'FAIL'}",
             f"Summary: {self.summary}",
         ]
+        lines += [f"Warning: {w}" for w in self.warnings]
         if self.golden_file:
             lines.append(f"Golden : {self.golden_file}")
             lines.append(f"Revised: {self.revised_file or self.golden_file}")
@@ -88,6 +100,7 @@ class VerificationReport:
                 lines.append("Counterexample:")
                 lines.append(self.lec_result.counterexample)
         if self.upf_checks:
+            lines.append("UPF checks cover the UPF file only; the netlist is not inspected.")
             for family, res in self.upf_checks.items():
                 lines.append(
                     f"UPF {family:<9}: {'PASS' if res.passed else 'FAIL'}"
@@ -97,6 +110,7 @@ class VerificationReport:
             lines.append(
                 f"Metrics: delay={self.metrics.delay_ns}ns "
                 f"power={self.metrics.power_uw}uW cells={self.metrics.area_cells}"
+                " (heuristic estimates)"
             )
         if self.steps:
             lines.append("-" * 62)

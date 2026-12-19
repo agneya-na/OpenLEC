@@ -88,6 +88,69 @@ class TestUPFParser:
                 "set_isolation iso -domain PD -applies_to sideways\n"
             )
 
+    def test_unsupported_commands_are_listed_and_do_not_leak(self):
+        intent = UPFParser("unused.upf").parse_text(
+            "create_power_domain PD -elements {u}\n"
+            "set_isolation iso -domain PD -applies_to outputs\n"
+            "set_level_shifter ls -domain PD -location self -isolation_signal bogus\n"
+            "create_power_switch sw -domain PD; add_power_state PD -state ON {-supply_expr x}\n"
+        )
+        iso = intent.isolation_strategies[0]
+
+        # Options of the following unsupported command must not be read as iso's.
+        assert iso.location == "parent"
+        assert iso.isolation_signal is None
+        assert intent.unsupported_commands == [
+            "set_level_shifter", "create_power_switch", "add_power_state",
+        ]
+
+    def test_braced_list_may_span_lines(self):
+        intent = UPFParser("unused.upf").parse_text(
+            "create_power_domain PD -elements {u_a\n    u_b}\ncreate_supply_net VDD\n"
+        )
+
+        assert intent.power_domains[0].elements == ["u_a", "u_b"]
+        assert [n.name for n in intent.supply_nets] == ["VDD"]
+
+    def test_control_commands_fill_in_their_strategy(self):
+        intent = UPFParser("unused.upf").parse_text(
+            "create_power_domain PD -elements {u}\n"
+            "set_isolation iso -domain PD\n"
+            "set_isolation_control iso -domain PD -isolation_signal iso_en "
+            "-isolation_sense low -location self\n"
+            "set_retention ret -domain PD\n"
+            "set_retention_control ret -domain PD -save_signal {sv high} "
+            "-restore_signal {rs low}\n"
+        )
+        iso = intent.isolation_strategies[0]
+        ret = intent.retention_strategies[0]
+
+        assert (iso.isolation_signal, iso.isolation_sense, iso.location) == (
+            "iso_en", "low", "self",
+        )
+        assert (ret.save_signal, ret.restore_signal) == ("sv high", "rs low")
+        assert intent.unsupported_commands == []
+        assert UPFChecker(intent).check_retention_registers().passed
+
+    @pytest.mark.parametrize(
+        "options, message",
+        [
+            ("-clamp_value high", "invalid -clamp_value 'high'"),
+            ("-location sideways", "invalid -location 'sideways'"),
+        ],
+    )
+    def test_invalid_clamp_and_location_raise(self, options, message):
+        with pytest.raises(UPFParseError, match=message):
+            UPFParser("unused.upf").parse_text(f"set_isolation iso -domain PD {options}\n")
+
+    @pytest.mark.parametrize("clamp", ["0", "1", "Z", "latch", "any", "{0 1}", "1'b0"])
+    def test_valid_clamp_values_are_accepted(self, clamp):
+        intent = UPFParser("unused.upf").parse_text(
+            f"set_isolation iso -domain PD -clamp_value {clamp}\n"
+        )
+
+        assert intent.isolation_strategies[0].clamp_value == clamp.strip("{}")
+
     def test_parse_file_alias(self, tmp_path):
         upf = tmp_path / "design.upf"
         upf.write_text(UPF_TEXT)

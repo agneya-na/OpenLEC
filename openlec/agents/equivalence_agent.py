@@ -12,12 +12,17 @@ class EquivalenceAgent(BaseAgent):
     name = "equivalence"
 
     def __init__(self, runner: YosysRunner | None = None) -> None:
-        self.lec = LECEngine(runner)
+        self.runner = runner or YosysRunner()
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         if ctx.halted:
             return ctx
-        result = self.lec.run_equivalence_check(
+        try:
+            lec = LECEngine(self.runner, bmc_depth=ctx.bmc_depth, reset=ctx.reset_spec())
+        except ValueError as exc:
+            ctx.halt(f"LEC setup error: {exc}")
+            return ctx
+        result = lec.run_equivalence_check(
             ctx.golden_netlist or ctx.rtl_file,
             ctx.revised_netlist or ctx.rtl_file,
             ctx.top_module,

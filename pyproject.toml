@@ -1,20 +1,27 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "openlec"
 version = "0.1.0"
-description = "Production-Grade Agentic AI Infrastructure for Low-Power LEC and UPF Verification"
+description = "Yosys-based logic equivalence checking with UPF (IEEE 1801) intent checks"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{name = "agneya-na"}]
 dependencies = [
     "pydantic>=2.5.0",
     "pyyaml>=6.0",
-    "rich>=13.7.0",
-    "networkx>=3.2.0"
+]
+
+[project.optional-dependencies]
+# Linters pinned to a minor series: new releases add rules, so bump these on purpose.
+dev = [
+    "pytest>=7.4.0",
+    "mypy~=2.4.1",
+    "ruff~=0.17.6",
 ]
 
 [project.scripts]

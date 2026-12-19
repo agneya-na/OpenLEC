@@ -1,7 +1,6 @@
+# Runtime dependencies (same as pyproject.toml) plus the dev tools CI uses.
 pydantic>=2.5.0
 pyyaml>=6.0
-rich>=13.7.0
-networkx>=3.2.0
 pytest>=7.4.0
 # Linters pinned to a minor series: new releases add rules, so bump these on purpose.
 mypy~=2.4.1

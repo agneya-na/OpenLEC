@@ -9,18 +9,27 @@ from pydantic import BaseModel
 
 from openlec.models.schemas import VerificationContext
 
+DEFAULT_TIMEOUT_SECONDS = 3600.0
+
+
+class ConfigFileError(ValueError):
+    """The --config file is missing or not valid."""
+
 
 class OpenLECConfig(BaseModel):
     rtl_file: str
     top_module: str
     revised_file: str | None = None  # None = check the golden file against itself
     upf_file: str | None = None
-    iterations: int = 3
+    iterations: int = 0
     delay_budget_ns: float = 10.0
     power_budget_uw: float = 1000.0
     verbose: bool = False
     yosys_exec: str = "yosys"
-    timeout_seconds: float | None = None  # per Yosys invocation; None = no limit
+    timeout_seconds: float | None = DEFAULT_TIMEOUT_SECONDS  # per Yosys call; None = no limit
+    bmc_depth: int = 10
+    reset_signal: str | None = None
+    reset_active_low: bool = False
 
     def to_context(self) -> VerificationContext:
         return VerificationContext(
@@ -32,11 +41,30 @@ class OpenLECConfig(BaseModel):
             delay_budget_ns=self.delay_budget_ns,
             power_budget_uw=self.power_budget_uw,
             verbose=self.verbose,
+            bmc_depth=self.bmc_depth,
+            reset_signal=self.reset_signal,
+            reset_active_low=self.reset_active_low,
         )
 
 
 def load_config_file(path: Path | None) -> dict[str, Any]:
-    if path is None or not Path(path).exists():
+    """Return the ``openlec:`` section of a YAML config file ({} without a path).
+
+    A path that does not exist, or a file that is not a YAML mapping, raises
+    ConfigFileError instead of being silently ignored.
+    """
+    if path is None:
         return {}
-    data = yaml.safe_load(Path(path).read_text()) or {}
-    return data.get("openlec", {}) or {}
+    path = Path(path)
+    if not path.is_file():
+        raise ConfigFileError(f"config file not found: {path}")
+    try:
+        data = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigFileError(f"config file {path} is not valid YAML: {exc}") from None
+    section = data.get("openlec", {}) if isinstance(data, dict) else None
+    if section is None:
+        return {}
+    if not isinstance(section, dict):
+        raise ConfigFileError(f"config file {path}: 'openlec' must be a mapping")
+    return section

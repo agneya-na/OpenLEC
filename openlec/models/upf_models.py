@@ -57,6 +57,8 @@ class UPFIntent(BaseModel):
     supply_nets: list[SupplyNet] = Field(default_factory=list)
     isolation_strategies: list[IsolationStrategy] = Field(default_factory=list)
     retention_strategies: list[RetentionStrategy] = Field(default_factory=list)
+    # Commands found in the file that this parser does not model (ignored).
+    unsupported_commands: list[str] = Field(default_factory=list)
     raw_content: str = ""
 
     def domain_names(self) -> list[str]:

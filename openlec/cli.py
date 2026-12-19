@@ -6,10 +6,18 @@ import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
 
 from openlec.agents.orchestrator import AgenticOrchestrator
 from openlec.agents.reporting_agent import ReportingAgent
-from openlec.config import OpenLECConfig, load_config_file
+from openlec.config import (
+    DEFAULT_TIMEOUT_SECONDS,
+    ConfigFileError,
+    OpenLECConfig,
+    load_config_file,
+)
 from openlec.engine.design_source import (
     DesignSource,
     DesignSourceError,
@@ -34,7 +42,7 @@ class _UsageError(Exception):
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="openlec",
-        description="OpenLEC: Agentic AI LEC + UPF power-aware equivalence verification",
+        description="OpenLEC: Yosys-based logic equivalence checking with UPF intent checks",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -69,10 +77,31 @@ def _build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--upf", default=None, help="IEEE 1801 UPF file")
     parser.add_argument("--top", required=True, help="Top module name")
-    parser.add_argument("--iterations", type=int, default=3, help="Optimization iterations")
-    parser.add_argument("--delay-budget", type=float, default=10.0, help="Delay budget (ns)")
-    parser.add_argument("--power-budget", type=float, default=1000.0, help="Power budget (uW)")
-    parser.add_argument("--config", type=Path, default=None, help="YAML config file")
+    lec = parser.add_argument_group("equivalence check")
+    lec.add_argument(
+        "--reset", default=None, metavar="PORT",
+        help="Top-level reset input. The bounded check asserts it in cycle 1, so it "
+        "explores states reachable from reset and also checks the designs agree "
+        "right after reset (e.g. reset values)",
+    )
+    lec.add_argument("--reset-active-low", action="store_true", default=None,
+                     help="The --reset port is asserted at 0 (default: 1)")
+    lec.add_argument("--bmc-depth", type=int, default=None, metavar="N",
+                     help="Cycles the counterexample search explores (default: 10)")
+    lec.add_argument(
+        "--timeout", type=float, default=None, metavar="SECONDS",
+        help=f"Limit for each Yosys run (default: {DEFAULT_TIMEOUT_SECONDS:g}; 0 = no limit)",
+    )
+    parser.add_argument("--iterations", type=int, default=None,
+                        help="Optimization passes to try after the check (default: 0)")
+    parser.add_argument("--delay-budget", type=float, default=None,
+                        help="Delay budget (ns) for the heuristic estimate; over budget "
+                        "is a warning (default: 10)")
+    parser.add_argument("--power-budget", type=float, default=None,
+                        help="Power budget (uW) for the heuristic estimate; over budget "
+                        "is a warning (default: 1000)")
+    parser.add_argument("--config", type=Path, default=None,
+                        help="YAML config file; command-line options override it")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose logging")
     return parser
 
@@ -93,9 +122,21 @@ def _build_source(
     return source
 
 
+def _pick(cli_value: Any, cfg: dict[str, Any], key: str, default: Any) -> Any:
+    """Command line first, then the config file, then the built-in default."""
+    if cli_value is not None:
+        return cli_value
+    value = cfg.get(key)
+    return default if value is None else value
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    file_cfg = load_config_file(args.config)
+    try:
+        file_cfg = load_config_file(args.config)
+    except ConfigFileError as exc:
+        print(f"openlec: error: {exc}", file=sys.stderr)
+        return 2
     revised_files = list(args.revised)
     no_revised_args = not (revised_files or args.revised_filelists or args.revised_filelists_rel)
     if no_revised_args and file_cfg.get("revised_file"):
@@ -107,27 +148,42 @@ def main(argv: Sequence[str] | None = None) -> int:
         revised = _build_source(
             "revised", revised_files, args.revised_filelists, args.revised_filelists_rel, args
         )
+        timeout = float(_pick(args.timeout, file_cfg, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
+        config = OpenLECConfig(
+            rtl_file=str(golden.files[0]),
+            revised_file=str(revised.files[0]) if revised else None,
+            top_module=args.top,
+            upf_file=args.upf or file_cfg.get("upf_file"),
+            iterations=_pick(args.iterations, file_cfg, "iterations", 0),
+            delay_budget_ns=_pick(args.delay_budget, file_cfg, "delay_budget_ns", 10.0),
+            power_budget_uw=_pick(args.power_budget, file_cfg, "power_budget_uw", 1000.0),
+            verbose=args.verbose,
+            yosys_exec=file_cfg.get("yosys_path") or "yosys",
+            timeout_seconds=timeout if timeout > 0 else None,
+            bmc_depth=_pick(args.bmc_depth, file_cfg, "bmc_depth", 10),
+            reset_signal=_pick(args.reset, file_cfg, "reset", None),
+            reset_active_low=_pick(args.reset_active_low, file_cfg, "reset_active_low", False),
+        )
+        if config.iterations < 0:
+            raise _UsageError("--iterations must be 0 or more")
+        if config.bmc_depth < 1 or (config.reset_signal and config.bmc_depth < 2):
+            raise _UsageError("--bmc-depth must be at least 1 (at least 2 with --reset)")
+        if config.reset_active_low and not config.reset_signal:
+            raise _UsageError("--reset-active-low needs --reset")
+        if timeout < 0:
+            raise _UsageError("--timeout must be 0 (no limit) or more")
         if args.upf and not Path(args.upf).exists():
             raise _UsageError(f"UPF file not found: {args.upf}")
     except (_UsageError, DesignSourceError) as exc:
         print(f"openlec: error: {exc}", file=sys.stderr)
         return 2
+    except ValidationError as exc:
+        print(f"openlec: error: invalid value in --config file: {exc}", file=sys.stderr)
+        return 2
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
-    )
-    config = OpenLECConfig(
-        rtl_file=str(golden.files[0]),
-        revised_file=str(revised.files[0]) if revised else None,
-        top_module=args.top,
-        upf_file=args.upf or file_cfg.get("upf_file"),
-        iterations=args.iterations,
-        delay_budget_ns=args.delay_budget,
-        power_budget_uw=args.power_budget,
-        verbose=args.verbose,
-        yosys_exec=file_cfg.get("yosys_path", "yosys"),
-        timeout_seconds=file_cfg.get("timeout_seconds"),
     )
     ctx = config.to_context()
     if not is_plain(golden):

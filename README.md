@@ -5,8 +5,8 @@
 <h1 align="center">OpenLEC</h1>
 
 <p align="center">
-  <b>Open-source Agentic AI Infrastructure for Low-Power LEC and UPF Verification</b><br>
-  <i>An open-source, Python-native alternative verification stack with UPF (IEEE 1801) checks, SAT-based equivalence flow integration, and multi-agent optimization orchestration.</i>
+  <b>Open-source Infrastructure for Low-Power LEC and UPF Verification</b><br>
+  <i>A Python-native verification stack on top of Yosys: SAT-based equivalence checking, UPF (IEEE 1801) intent checks, and a pipeline of agents that verifies every optimization step.</i>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <a href="https://github.com/agneya-na/OpenLEC/network/members"><img src="https://img.shields.io/github/forks/agneya-na/OpenLEC?style=social" alt="Forks"></a>
 </p>
 
-<p align="center"><i>"Open-source EDA is not just about replacing commercial tools, but building transparent, AI-native verification flows."</i></p>
+<p align="center"><i>"Open-source EDA is not just about replacing commercial tools, but building transparent verification flows."</i></p>
 
 ---
 
@@ -30,13 +30,13 @@
 
 **OpenLEC** is an open-source EDA infrastructure and verification toolchain focused on **Low-Power Logic Equivalence Checking (LEC)** and **UPF (IEEE 1801) power-aware verification**.
 
-Unlike traditional monolithic flows, OpenLEC adopts a **Python-first, AI-native architecture** for rapid iteration, transparent data flow, and agentic automation.
+OpenLEC is **Python-first and modular**: each step of the flow is a small agent with a clear input and output, which keeps the data flow transparent and each step testable on its own.
 
 ### ✨ Key Features
 - **SAT-Based LEC Flow Integration:** Yosys `equiv_*` style flow integration for equivalence checking.
-- **IEEE 1801 UPF Support:** Structural parsing and power-domain/isolation intent checks.
-- **Agentic AI Orchestration:** Multi-agent loop with acceptance gates (LEC/UPF/timing/power).
-- **Python-Native SDK:** Fast prototyping for EDA algorithms and AI-driven verification.
+- **IEEE 1801 UPF Support:** Structural parsing and power-domain/isolation intent checks (the UPF file is checked for consistency; the netlist is not yet checked against it).
+- **Agent pipeline:** a fixed sequence of Python agents (parse, UPF, LEC, timing, power, optimize, report) with acceptance gates. Decisions follow fixed rules; no LLM or learned model is involved yet.
+- **Python-Native SDK:** Fast prototyping for EDA algorithms and verification flows.
 - **Tapeout-Oriented Design:** Built to evolve toward real low-power signoff-style flows.
 
 ### 🎉 News
@@ -175,6 +175,23 @@ itself and only the optimization passes are verified. Both files must use the sa
 top module name. Gate-level netlists made of Yosys internal cells work as-is;
 netlists built from standard-cell libraries are not supported yet (no Liberty input).
 
+Sequential designs: pass the reset with `--reset <port>` (add `--reset-active-low`
+for an active-low reset). The counterexample search then asserts the reset in the
+first cycle and explores only states reachable from reset, and it also runs after
+a successful induction proof, so designs that differ right after reset (for example
+in a reset value) are reported NOT equivalent. Without `--reset`, the search starts
+from an all-zero state. `--bmc-depth N` sets how many cycles it explores (default 10).
+
+`--iterations` (default 0) runs that many Yosys optimization passes after the check,
+each re-verified against the golden design. Each Yosys run is limited to `--timeout`
+seconds (default 3600, `0` for no limit). Any of these options can also come from a
+YAML file passed with `--config` (see `config/default.yaml`); the command line wins.
+
+`--delay-budget` and `--power-budget` are checked against heuristic estimates
+(cell counts, not STA or Liberty power). Going over a budget prints a `Warning:`
+line in the report but never changes PASS/FAIL or the exit code. The budgets
+still decide which optimization passes are accepted.
+
 Example: verify a Yosys-synthesized netlist against its RTL:
 
 ```bash
@@ -183,6 +200,10 @@ openlec examples/designs/counter.v --revised counter_syn.v --top counter
 ```
 
 ### Multi-file and SystemVerilog designs
+
+SystemVerilog is read with Yosys's built-in `read_verilog -sv`, which covers only part of
+the language (for example, interfaces and classes are not supported). OpenLEC does not
+use a full SystemVerilog front end yet.
 
 Each side can be several files, given directly or through simulator-style file lists:
 
@@ -222,8 +243,8 @@ openlec -F examples/designs/sv/accum_top.f --top accum_top
 
 OpenLEC also has a desktop window: add golden and revised files or `.f` file lists,
 set the top module (or click **Detect**), include directories, defines, UPF and budgets,
-then click **Run verification** (or press F5). Results show a PASS/FAIL verdict, the
-UPF checks, metrics, optimization steps, the counterexample and the full report, which
+then click **Run verification** (or press F5). **Cancel** (or Esc) stops a run and kills
+Yosys. Results show a PASS/FAIL verdict, the UPF checks, metrics, optimization steps, the counterexample and the full report, which
 you can save. The last-used inputs are remembered.
 
 - From a Python install: `openlec-gui` (or `python -m openlec.desktop`).
@@ -247,6 +268,7 @@ automatically, or you can pick `yosys.exe` under **Yosys**.
 ## 🗺 Roadmap
 
 - Expand UPF command coverage beyond structural subset.
+- Check the synthesized netlist against the UPF (isolation and retention cells).
 - Integrate richer timing/power estimation flows.
 - Add multi-file netlist partitioning and distributed checks.
 - Improve reporting outputs (HTML/PDF).

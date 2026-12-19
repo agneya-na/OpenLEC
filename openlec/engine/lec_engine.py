@@ -13,6 +13,13 @@ The check runs in two phases (Conformal analogue in brackets):
    counterexample (NONEQUIVALENT). No model within the bound means the
    result is inconclusive (ABORT).
 
+With a reset (``ResetSpec``) the bounded check starts by asserting the reset
+for the first cycle, so it explores states reachable from reset, and it also
+runs after a successful proof. ``equiv_induct`` proves only the induction
+step (the designs never diverge once their outputs agree); the reset-based
+bounded check supplies the missing base case, so two designs that differ
+right after reset (for example in a reset value) are reported NONEQUIVALENT.
+
 The verdict comes from the counts that ``equiv_status`` prints and from the
 SAT result line, not from searching the log for keywords.
 """
@@ -23,7 +30,7 @@ import re
 
 from openlec.engine.design_source import NetlistLike, as_source
 from openlec.engine.yosys_runner import YosysError, YosysRunner
-from openlec.models.lec_result import LECResult, LECVerdict
+from openlec.models.lec_result import LECResult, LECVerdict, ResetSpec
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +48,19 @@ class LECEngine:
     Maps to Conformal's `READ DESIGN`, `ANALYZE SETUP`, `COMPARE`, and `ANALYZE ABORT`.
     """
 
-    def __init__(self, runner: YosysRunner | None = None, bmc_depth: int = DEFAULT_BMC_DEPTH):
+    def __init__(
+        self,
+        runner: YosysRunner | None = None,
+        bmc_depth: int = DEFAULT_BMC_DEPTH,
+        reset: ResetSpec | None = None,
+    ):
+        if bmc_depth < 1:
+            raise ValueError("bmc_depth must be at least 1")
+        if reset is not None and bmc_depth < 2:
+            raise ValueError("bmc_depth must be at least 2 when a reset is given")
         self.runner = runner or YosysRunner()
         self.bmc_depth = bmc_depth
+        self.reset = reset
 
     # ------------------------------------------------------------------ scripts
     @staticmethod
@@ -82,9 +99,26 @@ class LECEngine:
         return self._load_pair_script(golden, revised, top) + (
             "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter\n"
             "hierarchy -top miter\n"
-            f"sat -prove-asserts -set-init-zero -seq {self.bmc_depth} "
-            "-show-inputs -show-outputs miter\n"
+            # -enable_undef is required by -ignore_gold_x: without it the SAT model
+            # is 2-valued, every golden 0 bit matches the X mask, and mismatches
+            # where the golden output is 0 are silently ignored.
+            # -set-def-inputs keeps the primary inputs defined (no X stimulus).
+            f"sat -prove-asserts -set-init-zero -enable_undef -set-def-inputs "
+            f"{self._reset_options()}"
+            f"-seq {self.bmc_depth} -show-inputs -show-outputs miter\n"
         )
+
+    def _reset_options(self) -> str:
+        """Assert the reset in cycle 1 and compare outputs from cycle 2 on."""
+        if self.reset is None:
+            return ""
+        return f"-set-at 1 in_{self.reset.signal} {self.reset.asserted} -prove-skip 1 "
+
+    def _start_description(self) -> str:
+        if self.reset is None:
+            return "from an all-zero initial state"
+        level = "high" if self.reset.active_high else "low"
+        return f"after asserting reset '{self.reset.signal}' (active {level}) in cycle 1"
 
     # ------------------------------------------------------------------ flow
     def run_equivalence_check(
@@ -111,7 +145,7 @@ class LECEngine:
                 message="No compare points: no matching outputs/registers to compare.",
                 yosys_log=prove_log,
             )
-        if unproven == 0:
+        if unproven == 0 and self.reset is None:
             return LECResult(
                 verdict=LECVerdict.EQUIVALENT,
                 message=f"Designs are equivalent: all {total} compare points proven by SAT.",
@@ -119,37 +153,59 @@ class LECEngine:
                 yosys_log=prove_log,
             )
 
-        # Some points are unproven: look for a concrete counterexample.
+        # Points are unproven, or a reset was given and the base case still needs
+        # checking: look for a concrete counterexample.
         try:
             bmc_log = self.runner.run_script(
                 self._refute_script(golden_rtl, revised_rtl, top_module)
             )
         except RuntimeError as exc:
-            result = self._failure(
-                f"{unproven} of {total} compare points unproven; counterexample search failed",
-                exc,
+            if self.reset is not None and f"in_{self.reset.signal}" in str(exc):
+                prefix = f"Reset port '{self.reset.signal}' not found on top module '{top_module}'"
+            else:
+                prefix = (
+                    f"{unproven} of {total} compare points unproven; "
+                    "counterexample search failed"
+                )
+            result = self._failure(prefix, exc)
+            return result.model_copy(
+                update={"compare_points": total, "abort_points": max(unproven, 1)}
             )
-            return result.model_copy(update={"compare_points": total, "abort_points": unproven})
 
         log = prove_log + bmc_log
         if _CEX_FOUND in bmc_log:
+            detail = (
+                f"{unproven} of {total} compare points unproven"
+                if unproven
+                else f"all {total} compare points passed induction, but the designs "
+                "differ after reset"
+            )
             return LECResult(
                 verdict=LECVerdict.NONEQUIVALENT,
                 message=(
                     f"Designs are NOT equivalent: counterexample found within "
-                    f"{self.bmc_depth} cycles from an all-zero initial state "
-                    f"({unproven} of {total} compare points unproven)."
+                    f"{self.bmc_depth} cycles {self._start_description()} ({detail})."
                 ),
                 compare_points=total,
                 nonequivalent_points=unproven,
                 counterexample=self._extract_counterexample(bmc_log),
                 yosys_log=log,
             )
+        if unproven == 0:  # induction step proven + base case checked from reset
+            return LECResult(
+                verdict=LECVerdict.EQUIVALENT,
+                message=(
+                    f"Designs are equivalent: all {total} compare points proven by SAT, "
+                    f"no difference within {self.bmc_depth} cycles after reset."
+                ),
+                compare_points=total,
+                yosys_log=log,
+            )
         return LECResult(
             verdict=LECVerdict.ABORT,
             message=(
                 f"Inconclusive: {unproven} of {total} compare points unproven and no "
-                f"counterexample within {self.bmc_depth} cycles."
+                f"counterexample within {self.bmc_depth} cycles {self._start_description()}."
             ),
             compare_points=total,
             abort_points=unproven,

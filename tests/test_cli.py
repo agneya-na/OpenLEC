@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from openlec import cli
-from openlec.config import load_config_file
+from openlec.config import ConfigFileError, load_config_file
 from openlec.engine.design_source import DesignSource, parse_filelist
 from openlec.engine.yosys_runner import YosysRunner, quote_path
 from openlec.models.lec_result import LECResult, LECVerdict
@@ -92,6 +92,26 @@ def test_revised_from_config_file(tmp_path, monkeypatch):
     cli.main([str(_rtl(tmp_path)), "--top", "good", "--config", str(cfg)])
 
     assert _FakeOrchestrator.last_ctx.revised_file.resolve() == syn.resolve()
+
+
+def test_reset_and_bmc_depth_reach_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "AgenticOrchestrator", _FakeOrchestrator)
+
+    cli.main([str(_rtl(tmp_path)), "--top", "good", "--reset", "rst_n",
+              "--reset-active-low", "--bmc-depth", "20"])
+
+    ctx = _FakeOrchestrator.last_ctx
+    assert (ctx.reset_signal, ctx.reset_active_low, ctx.bmc_depth) == ("rst_n", True, 20)
+    assert ctx.reset_spec().asserted == 0
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--bmc-depth", "0"], ["--reset", "rst", "--bmc-depth", "1"], ["--reset-active-low"]],
+)
+def test_bad_lec_options_are_usage_errors(tmp_path, capsys, extra):
+    assert cli.main([str(_rtl(tmp_path)), "--top", "top", *extra]) == 2
+    assert "openlec: error:" in capsys.readouterr().err
 
 
 def test_single_plain_file_keeps_path_inputs(tmp_path, monkeypatch):
@@ -195,7 +215,48 @@ def test_load_config_file(tmp_path):
 
     assert data["yosys_path"] == "/usr/bin/yosys"
     assert load_config_file(None) == {}
-    assert load_config_file(tmp_path / "missing.yaml") == {}
+    with pytest.raises(ConfigFileError, match="not found"):
+        load_config_file(tmp_path / "missing.yaml")
+
+
+def test_missing_config_file_is_usage_error(tmp_path, capsys):
+    rc = cli.main([str(_rtl(tmp_path)), "--top", "top", "--config", str(tmp_path / "nope.yaml")])
+
+    assert rc == 2
+    assert "config file not found" in capsys.readouterr().err
+
+
+def test_config_values_apply_and_cli_overrides_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "AgenticOrchestrator", _FakeOrchestrator)
+    cfg = tmp_path / "openlec.yaml"
+    cfg.write_text(
+        "openlec:\n  iterations: 2\n  bmc_depth: 15\n  reset: rst\n"
+        "  power_budget_uw: 5\n  timeout_seconds: 0\n"
+    )
+
+    cli.main([str(_rtl(tmp_path)), "--top", "good", "--config", str(cfg), "--bmc-depth", "4"])
+
+    ctx = _FakeOrchestrator.last_ctx
+    assert (ctx.iterations, ctx.bmc_depth, ctx.reset_signal) == (2, 4, "rst")
+    assert ctx.power_budget_uw == 5
+
+
+def test_defaults_without_config(tmp_path, monkeypatch):
+    captured = {}
+
+    class _Runner:
+        def __init__(self, exe, timeout_seconds=None):
+            captured["timeout"] = timeout_seconds
+
+    monkeypatch.setattr(cli, "AgenticOrchestrator", _FakeOrchestrator)
+    monkeypatch.setattr(cli, "YosysRunner", _Runner)
+
+    cli.main([str(_rtl(tmp_path)), "--top", "good"])
+    assert _FakeOrchestrator.last_ctx.iterations == 0
+    assert captured["timeout"] == 3600
+
+    cli.main([str(_rtl(tmp_path)), "--top", "good", "--timeout", "0"])
+    assert captured["timeout"] is None
 
 
 # ---------------------------------------------------------------- integration

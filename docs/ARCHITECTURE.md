@@ -1,6 +1,6 @@
 # OpenLEC Architecture
 
-OpenLEC is a Python-first, AI-native EDA verification infrastructure for
+OpenLEC is a Python-first EDA verification infrastructure for
 **low-power Logic Equivalence Checking (LEC)** and **IEEE 1801 UPF power-aware
 verification**, backed by the open-source Yosys synthesis engine.
 
@@ -60,8 +60,11 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    Each design is loaded into its own Yosys design (`design -stash`) and
    flattened, then the `equiv_make/simple/induct/status` flow tries to prove
    every compare point. If points stay unproven, a miter of the two designs is
-   bounded-model-checked (`sat -seq N`, all-zero initial state) to look for a
-   concrete counterexample. `NONEQUIVALENT` (counterexample found) halts;
+   bounded-model-checked (`sat -seq N -enable_undef`, all-zero initial state) to look for a
+   concrete counterexample. With `--reset`, that check asserts the reset in
+   cycle 1 instead of starting from all-zero, and it also runs after a
+   successful proof as the base case that `equiv_induct` does not check.
+   `NONEQUIVALENT` (counterexample found) halts;
    `ABORT` (setup error, timeout, or unproven without a counterexample) and
    `INCONCLUSIVE` (no compare points) are recorded but do not halt — the final
    verdict still fails.
@@ -73,7 +76,9 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    rejected and the previous netlist is kept.
 6. `ReportingAgent` always runs (also on halt) and emits
    `VerificationReport.to_text()`. The run passes only if LEC is `EQUIVALENT`,
-   every UPF family passes, and the final delay/power are within budget.
+   every UPF family passes. Final delay/power over budget is listed as a
+   warning only: the estimators are heuristic, so they never change the
+   verdict or the exit code.
 
 `VerificationContext` is the single mutable state object; agents never talk to
 each other directly, only through it. This keeps agents independently testable
