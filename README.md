@@ -182,6 +182,11 @@ a successful induction proof, so designs that differ right after reset (for exam
 in a reset value) are reported NOT equivalent. Without `--reset`, the search starts
 from an all-zero state. `--bmc-depth N` sets how many cycles it explores (default 10).
 
+`--iterations` (default 0) runs that many Yosys optimization passes after the check,
+each re-verified against the golden design. Each Yosys run is limited to `--timeout`
+seconds (default 3600, `0` for no limit). Any of these options can also come from a
+YAML file passed with `--config` (see `config/default.yaml`); the command line wins.
+
 `--delay-budget` and `--power-budget` are checked against heuristic estimates
 (cell counts, not STA or Liberty power). Going over a budget prints a `Warning:`
 line in the report but never changes PASS/FAIL or the exit code. The budgets
