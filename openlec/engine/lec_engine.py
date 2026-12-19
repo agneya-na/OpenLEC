@@ -82,8 +82,12 @@ class LECEngine:
         return self._load_pair_script(golden, revised, top) + (
             "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter\n"
             "hierarchy -top miter\n"
-            f"sat -prove-asserts -set-init-zero -seq {self.bmc_depth} "
-            "-show-inputs -show-outputs miter\n"
+            # -enable_undef is required by -ignore_gold_x: without it the SAT model
+            # is 2-valued, every golden 0 bit matches the X mask, and mismatches
+            # where the golden output is 0 are silently ignored.
+            # -set-def-inputs keeps the primary inputs defined (no X stimulus).
+            f"sat -prove-asserts -set-init-zero -enable_undef -set-def-inputs "
+            f"-seq {self.bmc_depth} -show-inputs -show-outputs miter\n"
         )
 
     # ------------------------------------------------------------------ flow

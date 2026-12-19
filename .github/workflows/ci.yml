@@ -79,6 +79,17 @@ jobs:
         run: |
           yosys -q -p "read_verilog examples/designs/counter.v; synth -top counter; write_verilog -noattr counter_syn.v"
           openlec examples/designs/counter.v --revised counter_syn.v --top counter --iterations 0
+      - name: CLI smoke test (buggy netlist must fail as NOT equivalent)
+        run: |
+          sed "s/out <= 4'b0000/out <= 4'b0101/" examples/designs/counter.v > counter_bug.v
+          yosys -q -p "read_verilog counter_bug.v; synth -top counter; write_verilog -noattr counter_bug_syn.v"
+          set +e
+          openlec examples/designs/counter.v --revised counter_bug_syn.v --top counter --iterations 0 > lec_bug.txt
+          status=$?
+          set -e
+          cat lec_bug.txt
+          test "$status" -eq 1
+          grep -q "LEC    : Nonequivalent" lec_bug.txt
       - name: CLI smoke test (multi-file SystemVerilog via a file list)
         run: |
           openlec -F examples/designs/sv/accum_top.f --top accum_top --iterations 1

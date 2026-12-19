@@ -158,6 +158,15 @@ def test_script_quotes_paths_and_isolates_designs():
     assert "flatten" in script
 
 
+def test_refute_script_models_undef_with_ignore_gold_x():
+    script = LECEngine()._refute_script("g.v", "r.v", "top")
+
+    assert "-ignore_gold_x" in script
+    # Without -enable_undef every golden 0 bit is masked as X and missed.
+    assert "-enable_undef" in script
+    assert "-set-def-inputs" in script
+
+
 # ---------------------------------------------------------------- integration
 COUNTER = """\
 module top(input clk, input rst, output reg [3:0] out);
@@ -200,6 +209,57 @@ def test_lec_nonequivalent(tmp_path):
 def test_lec_sequential_nonequivalent(tmp_path):
     golden = _write(tmp_path, "g.v", COUNTER)
     revised = _write(tmp_path, "r.v", COUNTER.replace("out + 4'd1", "out + 4'd2"))
+
+    result = LECEngine().run_equivalence_check(golden, revised, "top")
+
+    assert result.verdict is LECVerdict.NONEQUIVALENT
+
+
+# A bug that only shows when the golden output is 0 (here: the reset value).
+# The counterexample search must find it, not report the run as inconclusive.
+ENABLE_REG = """\
+module top(input clk, input rst, input en, input d, output reg q);
+    always @(posedge clk or posedge rst)
+        if (rst)     q <= 1'b0;
+        else if (en) q <= d;
+endmodule
+"""
+
+SHIFT_REG = """\
+module top(input clk, input rst, input d, output reg [3:0] q);
+    always @(posedge clk)
+        if (rst) q <= 4'd0;
+        else     q <= {q[2:0], d};
+endmodule
+"""
+
+
+@requires_yosys
+@pytest.mark.parametrize(
+    "golden_text, revised_text",
+    [
+        (ENABLE_REG, ENABLE_REG.replace("q <= 1'b0", "q <= 1'b1")),
+        (SHIFT_REG, SHIFT_REG.replace("q <= 4'd0", "q <= 4'd9")),
+        (COUNTER, COUNTER.replace("out <= 4'd0", "out <= 4'd5")),
+    ],
+    ids=["enable-reg-reset-1", "shift-reg-reset-9", "counter-reset-5"],
+)
+def test_lec_wrong_reset_value_is_nonequivalent(tmp_path, golden_text, revised_text):
+    golden = _write(tmp_path, "g.v", golden_text)
+    revised = _write(tmp_path, "r.v", revised_text)
+
+    result = LECEngine().run_equivalence_check(golden, revised, "top")
+
+    assert result.verdict is LECVerdict.NONEQUIVALENT, result.message
+    assert result.counterexample
+
+
+@requires_yosys
+def test_lec_revised_x_is_nonequivalent(tmp_path):
+    golden = _write(tmp_path, "g.v", "module top(input s, a, output y); assign y = a; endmodule\n")
+    revised = _write(
+        tmp_path, "r.v", "module top(input s, a, output y); assign y = s ? a : 1'bx; endmodule\n"
+    )
 
     result = LECEngine().run_equivalence_check(golden, revised, "top")
 
