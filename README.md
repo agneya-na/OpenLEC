@@ -344,7 +344,9 @@ automatically, or you can pick `yosys.exe` under **Yosys**.
 - Read simulation activity (VCD/SAIF) for power.
 - Add multi-file netlist partitioning and distributed checks.
 - Improve reporting outputs (HTML/PDF).
-- Integrate local open-source LLM workflows for failure diagnosis.
+- Agentic AI layer (planned direction): LLM agents that plan the verification flow,
+  explain counterexamples in terms of RTL lines, and propose optimizations that the
+  LEC, timing and power gates then verify. Local open-source models supported.
 
 ---
 
