@@ -1,6 +1,6 @@
 # OpenLEC Architecture
 
-OpenLEC is a Python-first, AI-native EDA verification infrastructure for
+OpenLEC is a Python-first EDA verification infrastructure for
 **low-power Logic Equivalence Checking (LEC)** and **IEEE 1801 UPF power-aware
 verification**, backed by the open-source Yosys synthesis engine.
 

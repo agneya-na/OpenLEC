@@ -42,7 +42,7 @@ class _UsageError(Exception):
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="openlec",
-        description="OpenLEC: Agentic AI LEC + UPF power-aware equivalence verification",
+        description="OpenLEC: Yosys-based logic equivalence checking with UPF intent checks",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

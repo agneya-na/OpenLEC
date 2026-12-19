@@ -5,8 +5,8 @@
 <h1 align="center">OpenLEC</h1>
 
 <p align="center">
-  <b>Open-source Agentic AI Infrastructure for Low-Power LEC and UPF Verification</b><br>
-  <i>An open-source, Python-native alternative verification stack with UPF (IEEE 1801) checks, SAT-based equivalence flow integration, and multi-agent optimization orchestration.</i>
+  <b>Open-source Infrastructure for Low-Power LEC and UPF Verification</b><br>
+  <i>A Python-native verification stack on top of Yosys: SAT-based equivalence checking, UPF (IEEE 1801) intent checks, and a pipeline of agents that verifies every optimization step.</i>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <a href="https://github.com/agneya-na/OpenLEC/network/members"><img src="https://img.shields.io/github/forks/agneya-na/OpenLEC?style=social" alt="Forks"></a>
 </p>
 
-<p align="center"><i>"Open-source EDA is not just about replacing commercial tools, but building transparent, AI-native verification flows."</i></p>
+<p align="center"><i>"Open-source EDA is not just about replacing commercial tools, but building transparent verification flows."</i></p>
 
 ---
 
@@ -30,13 +30,13 @@
 
 **OpenLEC** is an open-source EDA infrastructure and verification toolchain focused on **Low-Power Logic Equivalence Checking (LEC)** and **UPF (IEEE 1801) power-aware verification**.
 
-Unlike traditional monolithic flows, OpenLEC adopts a **Python-first, AI-native architecture** for rapid iteration, transparent data flow, and agentic automation.
+OpenLEC is **Python-first and modular**: each step of the flow is a small agent with a clear input and output, which keeps the data flow transparent and each step testable on its own.
 
 ### ✨ Key Features
 - **SAT-Based LEC Flow Integration:** Yosys `equiv_*` style flow integration for equivalence checking.
 - **IEEE 1801 UPF Support:** Structural parsing and power-domain/isolation intent checks (the UPF file is checked for consistency; the netlist is not yet checked against it).
-- **Agentic AI Orchestration:** Multi-agent loop with acceptance gates (LEC/UPF/timing/power).
-- **Python-Native SDK:** Fast prototyping for EDA algorithms and AI-driven verification.
+- **Agent pipeline:** a fixed sequence of Python agents (parse, UPF, LEC, timing, power, optimize, report) with acceptance gates. Decisions follow fixed rules; no LLM or learned model is involved yet.
+- **Python-Native SDK:** Fast prototyping for EDA algorithms and verification flows.
 - **Tapeout-Oriented Design:** Built to evolve toward real low-power signoff-style flows.
 
 ### 🎉 News
@@ -200,6 +200,10 @@ openlec examples/designs/counter.v --revised counter_syn.v --top counter
 ```
 
 ### Multi-file and SystemVerilog designs
+
+SystemVerilog is read with Yosys's built-in `read_verilog -sv`, which covers only part of
+the language (for example, interfaces and classes are not supported). OpenLEC does not
+use a full SystemVerilog front end yet.
 
 Each side can be several files, given directly or through simulator-style file lists:
 

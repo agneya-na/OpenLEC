@@ -4,18 +4,16 @@ PY     ?= $(PYTHON)
 .PHONY: install install-dev test lint lint-types demo docker clean
 
 install:
-	$(PY) -m pip install -r requirements.txt
-	$(PY) -m pip install -e .
+	$(PY) -m pip install .
 
 install-dev:
-	$(PY) -m pip install -r requirements.txt
-	$(PY) -m pip install -e .
+	$(PY) -m pip install -e ".[dev]"
 
 test:
 	$(PY) -m pytest -q
 
 lint:
-	$(PY) -m ruff check openlec tests
+	$(PY) -m ruff check openlec tests examples
 
 lint-types:
 	$(PY) -m mypy openlec

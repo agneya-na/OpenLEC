@@ -97,6 +97,20 @@ jobs:
           yosys -q -p "read_verilog -sv -Iexamples/designs/sv/include examples/designs/sv/rtl/accum_core.sv examples/designs/sv/rtl/accum_top.sv; synth -top accum_top; write_verilog -noattr accum_top_syn.v"
           openlec -F examples/designs/sv/accum_top.f --revised accum_top_syn.v --top accum_top --iterations 0
 
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build -t openlec:ci .
+      - name: Run a check in the image
+        run: |
+          docker run --rm openlec:ci --help
+          docker run --rm -v "$PWD/examples:/work/examples:ro" openlec:ci \
+            examples/designs/counter.v --top counter --reset rst
+
   windows-app:
     name: Windows desktop app (tests + OpenLEC.exe)
     runs-on: windows-2025
