@@ -100,6 +100,7 @@ class VerificationReport:
                 lines.append("Counterexample:")
                 lines.append(self.lec_result.counterexample)
         if self.upf_checks:
+            lines.append("UPF checks cover the UPF file only; the netlist is not inspected.")
             for family, res in self.upf_checks.items():
                 lines.append(
                     f"UPF {family:<9}: {'PASS' if res.passed else 'FAIL'}"

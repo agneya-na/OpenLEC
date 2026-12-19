@@ -34,7 +34,7 @@ Unlike traditional monolithic flows, OpenLEC adopts a **Python-first, AI-native 
 
 ### ✨ Key Features
 - **SAT-Based LEC Flow Integration:** Yosys `equiv_*` style flow integration for equivalence checking.
-- **IEEE 1801 UPF Support:** Structural parsing and power-domain/isolation intent checks.
+- **IEEE 1801 UPF Support:** Structural parsing and power-domain/isolation intent checks (the UPF file is checked for consistency; the netlist is not yet checked against it).
 - **Agentic AI Orchestration:** Multi-agent loop with acceptance gates (LEC/UPF/timing/power).
 - **Python-Native SDK:** Fast prototyping for EDA algorithms and AI-driven verification.
 - **Tapeout-Oriented Design:** Built to evolve toward real low-power signoff-style flows.
@@ -259,6 +259,7 @@ automatically, or you can pick `yosys.exe` under **Yosys**.
 ## 🗺 Roadmap
 
 - Expand UPF command coverage beyond structural subset.
+- Check the synthesized netlist against the UPF (isolation and retention cells).
 - Integrate richer timing/power estimation flows.
 - Add multi-file netlist partitioning and distributed checks.
 - Improve reporting outputs (HTML/PDF).

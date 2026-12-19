@@ -24,10 +24,14 @@ never read as options of another command.
 
 ## Structural rule checks (`UPFChecker`)
 
+These rules check the UPF file for consistency. They do **not** inspect the
+synthesized netlist, so a netlist with missing isolation or retention cells
+still passes. Checking the netlist against the UPF is on the roadmap.
+
 | Rule | Severity | Meaning |
 |---|---|---|
 | `ISO_MISSING` | **halt** | a power domain with elements has no `set_isolation` strategy |
-| `ISO_NOT_IMPLEMENTED` | **halt** | strategy exists but no isolation cell found in the netlist AST (only when an AST is supplied) |
+| `ISO_NOT_IMPLEMENTED` | **halt** | strategy exists but no isolation cell found in netlist data passed to `UPFChecker(netlist_ast=...)`. The CLI and the agents pass none yet, so this rule does not run in the flow |
 | `RET_CONTROL` | **fail** | retention strategy missing save/restore control signals |
 | `RET_DOMAIN` | **fail** | retention strategy references an unknown power domain |
 | `SUPPLY_CLASH` | **fail** | an isolation control signal collides with a supply net name |
