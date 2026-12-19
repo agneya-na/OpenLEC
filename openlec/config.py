@@ -30,6 +30,8 @@ class OpenLECConfig(BaseModel):
     bmc_depth: int = 10
     reset_signal: str | None = None
     reset_active_low: bool = False
+    lec_backend: str = "auto"
+    eqy_exec: str = "eqy"
 
     def to_context(self) -> VerificationContext:
         return VerificationContext(
@@ -44,6 +46,8 @@ class OpenLECConfig(BaseModel):
             bmc_depth=self.bmc_depth,
             reset_signal=self.reset_signal,
             reset_active_low=self.reset_active_low,
+            lec_backend=self.lec_backend,
+            eqy_exec=self.eqy_exec,
         )
 
 

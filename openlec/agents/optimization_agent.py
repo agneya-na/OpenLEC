@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from openlec.agents import BaseAgent
-from openlec.engine.lec_engine import LECEngine
+from openlec.engine.lec_engine import LECEngine, make_lec_engine
 from openlec.engine.optimizer import Optimizer
 from openlec.engine.power_estimator import PowerEstimator
 from openlec.engine.timing_estimator import TimingEstimator
@@ -23,7 +23,7 @@ class OptimizationAgent(BaseAgent):
         self.power = PowerEstimator(self.runner)
 
     def _lec_engine(self, ctx: VerificationContext) -> LECEngine:
-        return LECEngine(self.runner, bmc_depth=ctx.bmc_depth, reset=ctx.reset_spec())
+        return make_lec_engine(ctx, self.runner)
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         if ctx.halted:

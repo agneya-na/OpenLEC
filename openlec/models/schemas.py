@@ -35,6 +35,10 @@ class VerificationContext:
     bmc_depth: int = 10
     reset_signal: str | None = None
     reset_active_low: bool = False
+    # "auto" (built-in flow, then EQY if installed and needed), "native" or "eqy".
+    lec_backend: str = "auto"
+    eqy_exec: str = "eqy"
+    eqy_engine: str = "abc pdr"
 
     # Produced along the flow
     upf_intent: UPFIntent | None = None

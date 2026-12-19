@@ -89,6 +89,13 @@ def _build_parser() -> argparse.ArgumentParser:
     lec.add_argument("--bmc-depth", type=int, default=None, metavar="N",
                      help="Cycles the counterexample search explores (default: 10)")
     lec.add_argument(
+        "--engine", choices=("auto", "native", "eqy"), default=None,
+        help="auto (default): built-in Yosys flow, then EQY when it is installed and the "
+        "built-in flow is inconclusive; native: built-in flow only; eqy: EQY only",
+    )
+    lec.add_argument("--eqy", default=None, metavar="PATH",
+                     help="EQY executable (default: eqy on PATH)")
+    lec.add_argument(
         "--timeout", type=float, default=None, metavar="SECONDS",
         help=f"Limit for each Yosys run (default: {DEFAULT_TIMEOUT_SECONDS:g}; 0 = no limit)",
     )
@@ -163,7 +170,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             bmc_depth=_pick(args.bmc_depth, file_cfg, "bmc_depth", 10),
             reset_signal=_pick(args.reset, file_cfg, "reset", None),
             reset_active_low=_pick(args.reset_active_low, file_cfg, "reset_active_low", False),
+            lec_backend=_pick(args.engine, file_cfg, "engine", "auto"),
+            eqy_exec=_pick(args.eqy, file_cfg, "eqy_path", "eqy"),
         )
+        if config.lec_backend not in ("auto", "native", "eqy"):
+            raise _UsageError(f"engine must be auto, native or eqy (got '{config.lec_backend}')")
         if config.iterations < 0:
             raise _UsageError("--iterations must be 0 or more")
         if config.bmc_depth < 1 or (config.reset_signal and config.bmc_depth < 2):

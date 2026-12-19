@@ -175,6 +175,16 @@ itself and only the optimization passes are verified. Both files must use the sa
 top module name. Gate-level netlists made of Yosys internal cells work as-is;
 netlists built from standard-cell libraries are not supported yet (no Liberty input).
 
+Equivalence engines (`--engine`): `native` is the built-in Yosys flow
+(`equiv_*` proof plus a bounded counterexample search). `eqy` runs
+[EQY](https://github.com/YosysHQ/eqy), which splits the designs into partitions and
+proves each one with SymbiYosys (`abc pdr` by default: an unbounded proof). It finds
+bugs deeper than the bounded search and treats X in the golden design as don't-care.
+`auto` (the default) runs the built-in flow and, when it is inconclusive and `eqy` is
+installed, falls back to EQY. EQY, SBY and their solvers come with the
+[OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build); `--eqy PATH` picks
+the executable.
+
 Sequential designs: pass the reset with `--reset <port>` (add `--reset-active-low`
 for an active-low reset). The counterexample search then asserts the reset in the
 first cycle and explores only states reachable from reset, and it also runs after

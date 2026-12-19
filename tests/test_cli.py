@@ -114,6 +114,17 @@ def test_bad_lec_options_are_usage_errors(tmp_path, capsys, extra):
     assert "openlec: error:" in capsys.readouterr().err
 
 
+def test_engine_options_reach_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "AgenticOrchestrator", _FakeOrchestrator)
+
+    cli.main([str(_rtl(tmp_path)), "--top", "good"])
+    assert _FakeOrchestrator.last_ctx.lec_backend == "auto"
+
+    cli.main([str(_rtl(tmp_path)), "--top", "good", "--engine", "eqy", "--eqy", "/opt/eqy"])
+    ctx = _FakeOrchestrator.last_ctx
+    assert (ctx.lec_backend, ctx.eqy_exec) == ("eqy", "/opt/eqy")
+
+
 def test_single_plain_file_keeps_path_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "AgenticOrchestrator", _FakeOrchestrator)
 

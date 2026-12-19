@@ -15,3 +15,8 @@ def pytest_configure(config: pytest.Config) -> None:
             "OPENLEC_REQUIRE_YOSYS is set but 'yosys' is not on PATH; "
             "the Yosys integration tests would be skipped."
         )
+    if os.environ.get("OPENLEC_REQUIRE_EQY") and shutil.which("eqy") is None:
+        raise pytest.UsageError(
+            "OPENLEC_REQUIRE_EQY is set but 'eqy' is not on PATH; "
+            "the EQY integration tests would be skipped."
+        )

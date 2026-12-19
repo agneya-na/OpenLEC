@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from openlec.agents import BaseAgent
-from openlec.engine.lec_engine import LECEngine
+from openlec.engine.lec_engine import make_lec_engine
 from openlec.engine.yosys_runner import YosysRunner
 from openlec.models.lec_result import LECVerdict
 from openlec.models.schemas import VerificationContext
@@ -18,7 +18,7 @@ class EquivalenceAgent(BaseAgent):
         if ctx.halted:
             return ctx
         try:
-            lec = LECEngine(self.runner, bmc_depth=ctx.bmc_depth, reset=ctx.reset_spec())
+            lec = make_lec_engine(ctx, self.runner)
         except ValueError as exc:
             ctx.halt(f"LEC setup error: {exc}")
             return ctx
