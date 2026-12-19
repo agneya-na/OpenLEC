@@ -11,7 +11,7 @@ class ReportingAgent(BaseAgent):
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         failed = self._failed_gates(ctx)
-        warnings = self._budget_warnings(ctx)
+        warnings = self._warnings(ctx)
         passed = not ctx.halted and not failed
         if ctx.halted:
             summary = ctx.halt_reason
@@ -40,10 +40,16 @@ class ReportingAgent(BaseAgent):
         return failed
 
     @staticmethod
-    def _budget_warnings(ctx: VerificationContext) -> list[str]:
-        """Delay/power over budget. These come from heuristic estimators, so they
-        are reported as warnings and never change PASS/FAIL or the exit code."""
+    def _warnings(ctx: VerificationContext) -> list[str]:
+        """Non-blocking notes: UPF commands that were skipped, and delay/power
+        over budget. The estimates are heuristic, so budgets never change
+        PASS/FAIL or the exit code."""
         warnings: list[str] = []
+        if ctx.upf_intent is not None and ctx.upf_intent.unsupported_commands:
+            warnings.append(
+                "UPF commands not supported and ignored: "
+                + ", ".join(ctx.upf_intent.unsupported_commands)
+            )
         m = ctx.metrics
         if m is not None and m.delay_ns > ctx.delay_budget_ns:
             warnings.append(

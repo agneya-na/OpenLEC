@@ -14,7 +14,7 @@ from openlec.models.lec_result import LECResult, LECVerdict
 from openlec.models.metrics import DesignMetrics
 from openlec.models.optimization_step import OptimizationStep, StepVerdict
 from openlec.models.schemas import VerificationContext
-from openlec.models.upf_models import UPFCheckResult
+from openlec.models.upf_models import UPFCheckResult, UPFIntent
 
 RTL = "module top(input a, output b); assign b = a; endmodule\n"
 
@@ -272,6 +272,18 @@ class TestReportingAgent:
         text = ctx.report.to_text()
         assert "Status : PASS" in text
         assert "Warning: estimated delay over budget" in text
+
+    def test_unsupported_upf_commands_are_warned(self, tmp_path):
+        ctx = _ctx(tmp_path)
+        ctx.lec_result = LECResult(verdict=LECVerdict.EQUIVALENT, message="ok")
+        ctx.upf_intent = UPFIntent(unsupported_commands=["set_level_shifter"])
+
+        ctx = ReportingAgent().execute(ctx)
+
+        assert ctx.report.passed is True
+        assert ctx.report.warnings == [
+            "UPF commands not supported and ignored: set_level_shifter"
+        ]
 
     def test_over_budget_does_not_hide_lec_failure(self, tmp_path):
         ctx = _ctx(tmp_path, delay_budget_ns=1.0, power_budget_uw=1.0)
