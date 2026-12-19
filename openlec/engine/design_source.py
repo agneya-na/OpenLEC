@@ -14,14 +14,20 @@ usual VCS / Xcelium / Verilator conventions:
 
 Other ``+``/``-`` options (``-y``, ``+libext+``, ``-timescale`` ...) are not
 supported; they are reported in `FileList.ignored` and otherwise skipped.
+
+A design that is mapped to standard cells also needs the cells' Liberty files
+(`DesignSource.liberty`). Equivalence checking reads them as functional models
+(each cell becomes the logic its ``function`` and ``ff`` groups describe);
+timing and optimization read them as black boxes so the cells stay as they are.
 """
 from __future__ import annotations
 
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Literal
 
 from openlec.engine.yosys_runner import quote_path
 
@@ -83,6 +89,7 @@ class DesignSource:
     include_dirs: tuple[Path, ...] = ()
     defines: tuple[tuple[str, str | None], ...] = ()
     sv: bool = False  # parse every file as SystemVerilog (.sv/.svh always are)
+    liberty: tuple[Path, ...] = ()  # standard-cell libraries the netlist instantiates
 
     @classmethod
     def from_paths(
@@ -109,10 +116,19 @@ class DesignSource:
         """(kind, path) for every file or include directory that does not exist."""
         gone: list[tuple[str, Path]] = [("file", f) for f in self.files if not f.is_file()]
         gone += [("include directory", d) for d in self.include_dirs if not d.is_dir()]
+        gone += [("Liberty file", f) for f in self.liberty if not f.is_file()]
         return gone
 
-    def read_script(self) -> str:
-        """Yosys commands that load this design, starting from a clean macro state."""
+    def read_script(self, cells: Literal["model", "blackbox"] = "model") -> str:
+        """Yosys commands that load this design, starting from a clean macro state.
+
+        ``cells`` says how Liberty cells are read: ``"model"`` turns each cell
+        into its logic function (for equivalence checking and cell counts),
+        ``"blackbox"`` keeps cells as opaque instances (for mapping and timing).
+        Cells without a ``function`` (clock gates, fillers, macros) are skipped
+        as models, so a netlist that uses one fails with a clear Yosys error
+        instead of being checked against a wrong model.
+        """
         if not self.files:
             raise DesignSourceError("No design files given.")
         options = [_include_arg(d) for d in self.include_dirs]
@@ -120,6 +136,8 @@ class DesignSource:
         # Macros from earlier read_verilog calls persist; clear them so the golden
         # and revised designs cannot see each other's `define`s.
         lines = ["design -reset-vlog"]
+        flag = "-lib" if cells == "blackbox" else "-ignore_miss_func"
+        lines += [f"read_liberty {flag} {quote_path(lib)}" for lib in self.liberty]
         for path in self.files:
             flags = (["-sv"] if self.is_sv(path) else []) + options
             lines.append(" ".join(["read_verilog", *flags, quote_path(path)]))
@@ -139,6 +157,7 @@ class DesignSource:
             tuple(str(d) for d in self.include_dirs),
             self.defines,
             self.sv,
+            tuple((str(f), mtime(f)) for f in self.liberty),
         )
 
     def __str__(self) -> str:
@@ -152,7 +171,17 @@ NetlistLike = str | Path | DesignSource
 
 def is_plain(source: DesignSource) -> bool:
     """One file and no options: equivalent to passing that path directly."""
-    return len(source.files) == 1 and not (source.include_dirs or source.defines or source.sv)
+    return len(source.files) == 1 and not (
+        source.include_dirs or source.defines or source.sv or source.liberty
+    )
+
+
+def with_liberty(netlist: NetlistLike, liberty: Iterable[str | Path]) -> NetlistLike:
+    """Attach Liberty files to a design (unchanged when there are none)."""
+    libs = tuple(Path(f) for f in liberty)
+    if not libs:
+        return netlist
+    return replace(as_source(netlist), liberty=libs)
 
 
 def collect_source(

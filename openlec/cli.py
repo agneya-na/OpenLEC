@@ -24,6 +24,7 @@ from openlec.engine.design_source import (
     collect_source,
     is_plain,
 )
+from openlec.engine.sta import PORT_NAME_RE
 from openlec.engine.yosys_runner import YosysRunner
 
 EPILOG = """\
@@ -99,14 +100,32 @@ def _build_parser() -> argparse.ArgumentParser:
         "--timeout", type=float, default=None, metavar="SECONDS",
         help=f"Limit for each Yosys run (default: {DEFAULT_TIMEOUT_SECONDS:g}; 0 = no limit)",
     )
+    sta = parser.add_argument_group(
+        "standard cells, timing and power",
+        "With --liberty, gate-level netlists that use these cells can be checked, "
+        "and delay and power come from OpenSTA instead of the built-in estimates.",
+    )
+    sta.add_argument("--liberty", action="append", default=[], metavar="LIB",
+                     help="Liberty (.lib) file of the standard cells; repeat for more. "
+                     "Logic is mapped to the first one for timing")
+    sta.add_argument("--sdc", default=None, metavar="FILE",
+                     help="SDC constraints for OpenSTA (default: one clock on the clock "
+                     "port, zero input/output delays)")
+    sta.add_argument("--clock", default=None, metavar="PORT",
+                     help="Clock port when no SDC is given (default: a port named "
+                     "clk, clock, clk_i, ...; a virtual clock if there is none)")
+    sta.add_argument("--clock-period", type=float, default=None, metavar="NS",
+                     help="Clock period when no SDC is given (default: the delay budget)")
+    sta.add_argument("--input-activity", type=float, default=None, metavar="A",
+                     help="Toggle rate of inputs per clock for power (default: 0.1)")
+    sta.add_argument("--sta", default=None, metavar="PATH",
+                     help="OpenSTA executable (default: sta on PATH)")
     parser.add_argument("--iterations", type=int, default=None,
                         help="Optimization passes to try after the check (default: 0)")
     parser.add_argument("--delay-budget", type=float, default=None,
-                        help="Delay budget (ns) for the heuristic estimate; over budget "
-                        "is a warning (default: 10)")
+                        help="Delay budget (ns); over budget is a warning (default: 10)")
     parser.add_argument("--power-budget", type=float, default=None,
-                        help="Power budget (uW) for the heuristic estimate; over budget "
-                        "is a warning (default: 1000)")
+                        help="Power budget (uW); over budget is a warning (default: 1000)")
     parser.add_argument("--config", type=Path, default=None,
                         help="YAML config file; command-line options override it")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose logging")
@@ -135,6 +154,33 @@ def _pick(cli_value: Any, cfg: dict[str, Any], key: str, default: Any) -> Any:
         return cli_value
     value = cfg.get(key)
     return default if value is None else value
+
+
+def _as_list(value: Any) -> list[str]:
+    """A config value that may be one path or a list of paths."""
+    if value is None:
+        return []
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def _check_sta_options(config: OpenLECConfig) -> None:
+    for lib in config.liberty_files:
+        if not Path(lib).is_file():
+            raise _UsageError(f"Liberty file not found: {lib}")
+    uses_sta = (config.sdc_file, config.clock_port, config.clock_period_ns)
+    if any(v is not None for v in uses_sta) and not config.liberty_files:
+        raise _UsageError("--sdc, --clock and --clock-period need --liberty")
+    if config.sdc_file and not Path(config.sdc_file).is_file():
+        raise _UsageError(f"SDC file not found: {config.sdc_file}")
+    if config.sdc_file and (config.clock_port or config.clock_period_ns is not None):
+        raise _UsageError("--clock and --clock-period are ignored with --sdc; set the "
+                          "clock in the SDC file instead")
+    if config.clock_port and not PORT_NAME_RE.match(config.clock_port):
+        raise _UsageError(f"invalid clock port name: {config.clock_port}")
+    if config.clock_period_ns is not None and config.clock_period_ns <= 0:
+        raise _UsageError("--clock-period must be more than 0")
+    if not 0 <= config.input_activity <= 1:
+        raise _UsageError("--input-activity must be between 0 and 1")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -172,6 +218,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             reset_active_low=_pick(args.reset_active_low, file_cfg, "reset_active_low", False),
             lec_backend=_pick(args.engine, file_cfg, "engine", "auto"),
             eqy_exec=_pick(args.eqy, file_cfg, "eqy_path", "eqy"),
+            liberty_files=args.liberty or _as_list(file_cfg.get("liberty")),
+            sdc_file=_pick(args.sdc, file_cfg, "sdc", None),
+            clock_port=_pick(args.clock, file_cfg, "clock", None),
+            clock_period_ns=_pick(args.clock_period, file_cfg, "clock_period_ns", None),
+            input_activity=_pick(args.input_activity, file_cfg, "input_activity", 0.1),
+            sta_exec=_pick(args.sta, file_cfg, "sta_path", "sta"),
         )
         if config.lec_backend not in ("auto", "native", "eqy"):
             raise _UsageError(f"engine must be auto, native or eqy (got '{config.lec_backend}')")
@@ -185,6 +237,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise _UsageError("--timeout must be 0 (no limit) or more")
         if args.upf and not Path(args.upf).exists():
             raise _UsageError(f"UPF file not found: {args.upf}")
+        _check_sta_options(config)
     except (_UsageError, DesignSourceError) as exc:
         print(f"openlec: error: {exc}", file=sys.stderr)
         return 2

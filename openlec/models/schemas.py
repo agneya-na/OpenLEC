@@ -39,6 +39,14 @@ class VerificationContext:
     lec_backend: str = "auto"
     eqy_exec: str = "eqy"
     eqy_engine: str = "abc pdr"
+    # Standard cells and OpenSTA: with Liberty files, gate-level netlists are
+    # read with cell models, and delay/power come from OpenSTA.
+    liberty_files: tuple[Path, ...] = ()
+    sdc_file: Path | None = None
+    clock_port: str | None = None
+    clock_period_ns: float | None = None  # None = delay_budget_ns
+    input_activity: float = 0.1
+    sta_exec: str = "sta"
 
     # Produced along the flow
     upf_intent: UPFIntent | None = None
@@ -51,6 +59,7 @@ class VerificationContext:
     steps: list[OptimizationStep] = field(default_factory=list)
     halted: bool = False
     halt_reason: str = ""
+    warnings: list[str] = field(default_factory=list)  # shown in the report
     report: VerificationReport | None = None
 
     def reset_spec(self) -> ResetSpec | None:
@@ -111,11 +120,7 @@ class VerificationReport:
                     + (f" - {res.violations}" if res.violations else "")
                 )
         if self.metrics:
-            lines.append(
-                f"Metrics: delay={self.metrics.delay_ns}ns "
-                f"power={self.metrics.power_uw}uW cells={self.metrics.area_cells}"
-                " (heuristic estimates)"
-            )
+            lines.append(f"Metrics: {self.metrics.describe()}")
         if self.steps:
             lines.append("-" * 62)
             for step in self.steps:

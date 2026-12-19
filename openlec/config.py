@@ -32,6 +32,12 @@ class OpenLECConfig(BaseModel):
     reset_active_low: bool = False
     lec_backend: str = "auto"
     eqy_exec: str = "eqy"
+    liberty_files: list[str] = []
+    sdc_file: str | None = None
+    clock_port: str | None = None
+    clock_period_ns: float | None = None  # None = the delay budget
+    input_activity: float = 0.1
+    sta_exec: str = "sta"
 
     def to_context(self) -> VerificationContext:
         return VerificationContext(
@@ -48,6 +54,12 @@ class OpenLECConfig(BaseModel):
             reset_active_low=self.reset_active_low,
             lec_backend=self.lec_backend,
             eqy_exec=self.eqy_exec,
+            liberty_files=tuple(Path(f) for f in self.liberty_files),
+            sdc_file=Path(self.sdc_file) if self.sdc_file else None,
+            clock_port=self.clock_port,
+            clock_period_ns=self.clock_period_ns,
+            input_activity=self.input_activity,
+            sta_exec=self.sta_exec,
         )
 
 

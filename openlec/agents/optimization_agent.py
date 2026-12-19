@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from openlec.agents import BaseAgent
+from openlec.engine.design_source import NetlistLike, with_liberty
 from openlec.engine.lec_engine import LECEngine, make_lec_engine
 from openlec.engine.optimizer import Optimizer
 from openlec.engine.power_estimator import PowerEstimator
+from openlec.engine.ppa import sta_metrics
 from openlec.engine.timing_estimator import TimingEstimator
 from openlec.engine.yosys_runner import YosysRunner
 from openlec.models.lec_result import LECVerdict
@@ -24,6 +26,16 @@ class OptimizationAgent(BaseAgent):
 
     def _lec_engine(self, ctx: VerificationContext) -> LECEngine:
         return make_lec_engine(ctx, self.runner)
+
+    def _measure(self, ctx: VerificationContext, netlist: NetlistLike) -> DesignMetrics:
+        measured = sta_metrics(ctx, self.runner, netlist) if ctx.liberty_files else None
+        if measured is not None:
+            return measured
+        return DesignMetrics(
+            delay_ns=self.timing.estimate(netlist, ctx.top_module),
+            power_uw=self.power.estimate(netlist, ctx.top_module),
+            area_cells=self.timing.cell_count(netlist, ctx.top_module),
+        )
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         if ctx.halted:
@@ -52,8 +64,10 @@ class OptimizationAgent(BaseAgent):
                 )
                 continue
 
+            # A gate-level result still needs the cell libraries to be read.
+            candidate = with_liberty(new_netlist, ctx.liberty_files)
             lec = lec_engine.run_equivalence_check(
-                ctx.golden_netlist or ctx.rtl_file, new_netlist, ctx.top_module
+                ctx.golden_netlist or ctx.rtl_file, candidate, ctx.top_module
             )
             if lec.verdict is not LECVerdict.EQUIVALENT:
                 ctx.steps.append(
@@ -67,11 +81,7 @@ class OptimizationAgent(BaseAgent):
                 )
                 continue
 
-            metrics = DesignMetrics(
-                delay_ns=self.timing.estimate(new_netlist, ctx.top_module),
-                power_uw=self.power.estimate(new_netlist, ctx.top_module),
-                area_cells=self.timing.cell_count(new_netlist, ctx.top_module),
-            )
+            metrics = self._measure(ctx, candidate)
             if not metrics.within_budget(ctx.delay_budget_ns, ctx.power_budget_uw):
                 ctx.steps.append(
                     OptimizationStep(
@@ -98,6 +108,6 @@ class OptimizationAgent(BaseAgent):
                     metrics=metrics,
                 )
             )
-            ctx.revised_netlist = str(new_netlist)
+            ctx.revised_netlist = candidate if ctx.liberty_files else str(new_netlist)
             self.log(ctx, f"iter {iteration}: ACCEPT '{pass_cmd}'")
         return ctx

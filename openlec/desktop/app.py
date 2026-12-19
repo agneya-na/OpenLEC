@@ -443,8 +443,7 @@ class OpenLECApp:
                 "; ".join(check.violations) or ", ".join(check.checked_rules))
         if report.metrics is not None:
             m = report.metrics
-            add("Metrics", None, "", f"delay {m.delay_ns} ns, power {m.power_uw} uW, "
-                                     f"{m.area_cells} cells (estimates)")
+            add("Metrics", None, "", m.describe())
         for warning in [*report.warnings, *result.warnings]:
             add("Warning", False, "", warning)
 
