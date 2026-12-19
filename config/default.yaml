@@ -2,11 +2,20 @@
 openlec:
   yosys_path: "yosys"
   timeout_seconds: 3600      # per Yosys run; 0 = no limit
+  engine: auto              # auto | native | eqy
+  # eqy_path: /opt/oss-cad-suite/bin/eqy
   bmc_depth: 10              # cycles the counterexample search explores
   # reset: rst               # top-level reset port for the bounded check
   # reset_active_low: false
   iterations: 0              # optimization passes to try after the check
-  delay_budget_ns: 10.0      # heuristic estimate; over budget is a warning
-  power_budget_uw: 1000.0    # heuristic estimate; over budget is a warning
+  delay_budget_ns: 10.0      # over budget is a warning
+  power_budget_uw: 1000.0    # over budget is a warning
+  # Standard cells and OpenSTA (timing and power come from OpenSTA when set)
+  # liberty: [pdk/sky130_fd_sc_hd__tt_025C_1v80.lib]
+  # sdc: constraints/top.sdc
+  # clock: clk               # without sdc; default: a port named clk, clock, ...
+  # clock_period_ns: 10.0    # without sdc; default: delay_budget_ns
+  # input_activity: 0.1
+  # sta_path: sta
   # revised_file: syn/top_syn.v
   # upf_file: power/top.upf

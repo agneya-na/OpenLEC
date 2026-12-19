@@ -42,22 +42,23 @@ class ReportingAgent(BaseAgent):
     @staticmethod
     def _warnings(ctx: VerificationContext) -> list[str]:
         """Non-blocking notes: UPF commands that were skipped, and delay/power
-        over budget. The estimates are heuristic, so budgets never change
+        over budget, and why OpenSTA could not be used. Budgets never change
         PASS/FAIL or the exit code."""
-        warnings: list[str] = []
+        warnings: list[str] = list(ctx.warnings)
         if ctx.upf_intent is not None and ctx.upf_intent.unsupported_commands:
             warnings.append(
                 "UPF commands not supported and ignored: "
                 + ", ".join(ctx.upf_intent.unsupported_commands)
             )
         m = ctx.metrics
+        kind = "OpenSTA" if m is not None and m.from_sta else "estimated"
         if m is not None and m.delay_ns > ctx.delay_budget_ns:
             warnings.append(
-                f"estimated delay over budget ({m.delay_ns}ns > {ctx.delay_budget_ns}ns)"
+                f"{kind} delay over budget ({m.delay_ns}ns > {ctx.delay_budget_ns}ns)"
             )
         if m is not None and m.power_uw > ctx.power_budget_uw:
             warnings.append(
-                f"estimated power over budget ({m.power_uw}uW > {ctx.power_budget_uw}uW)"
+                f"{kind} power over budget ({m.power_uw}uW > {ctx.power_budget_uw}uW)"
             )
         return warnings
 

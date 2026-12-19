@@ -49,6 +49,8 @@ jobs:
     env:
       # Fail instead of silently skipping the Yosys integration tests.
       OPENLEC_REQUIRE_YOSYS: "1"
+      # The OSS CAD Suite job has EQY; there its tests must run, not skip.
+      OPENLEC_REQUIRE_EQY: ${{ matrix.yosys == 'latest' && '1' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -80,6 +82,16 @@ jobs:
           yosys -q -p "read_verilog examples/designs/counter.v; synth -top counter; write_verilog -noattr counter_syn.v"
           openlec examples/designs/counter.v --revised counter_syn.v --top counter --iterations 0
           openlec examples/designs/counter.v --revised counter_syn.v --top counter --iterations 0 --reset rst
+      - name: CLI smoke test (EQY backend)
+        if: matrix.yosys == 'latest'
+        run: |
+          openlec examples/designs/counter.v --revised counter_syn.v --top counter --engine eqy
+          yosys -q -p "read_verilog examples/designs/counter.v; synth -top counter; write_verilog -noattr counter_syn.v"
+          sed "s/out <= 4'b0000/out <= 4'b0101/" examples/designs/counter.v > counter_bug_eqy.v
+          yosys -q -p "read_verilog counter_bug_eqy.v; synth -top counter; write_verilog -noattr counter_bug_eqy_syn.v"
+          if openlec examples/designs/counter.v --revised counter_bug_eqy_syn.v --top counter --engine eqy; then
+            echo "EQY passed a buggy netlist"; exit 1
+          fi
       - name: CLI smoke test (buggy netlist must fail as NOT equivalent)
         run: |
           sed "s/out <= 4'b0000/out <= 4'b0101/" examples/designs/counter.v > counter_bug.v
@@ -96,6 +108,73 @@ jobs:
           openlec -F examples/designs/sv/accum_top.f --top accum_top --iterations 1
           yosys -q -p "read_verilog -sv -Iexamples/designs/sv/include examples/designs/sv/rtl/accum_core.sv examples/designs/sv/rtl/accum_top.sv; synth -top accum_top; write_verilog -noattr accum_top_syn.v"
           openlec -F examples/designs/sv/accum_top.f --revised accum_top_syn.v --top accum_top --iterations 0
+
+  opensta:
+    name: OpenSTA timing (Yosys apt + OpenSTA from source)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      OPENLEC_REQUIRE_YOSYS: "1"
+      OPENLEC_REQUIRE_STA: "1"
+      # Pinned so the build is reproducible and cacheable.
+      OPENSTA_REF: 262b99ab371daa5ccbb8986aba4a2176a845455c
+      CUDD_REF: f54f533303640afd5dbe47a05ebeabb3066f2a25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Yosys and OpenSTA build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends yosys \
+            cmake g++ make autoconf automake libtool tcl-dev swig bison flex \
+            libfl-dev libeigen3-dev zlib1g-dev
+      - name: Cache OpenSTA
+        id: cache-sta
+        uses: actions/cache@v6
+        with:
+          path: ~/opensta
+          key: opensta-${{ runner.os }}-${{ env.OPENSTA_REF }}-${{ env.CUDD_REF }}
+      - name: Build CUDD and OpenSTA
+        if: steps.cache-sta.outputs.cache-hit != 'true'
+        run: |
+          git clone https://github.com/cuddorg/cudd.git /tmp/cudd
+          git -C /tmp/cudd checkout -q "$CUDD_REF"
+          cd /tmp/cudd
+          # The checkout gives every file the same time; stop make re-running autotools.
+          touch aclocal.m4 && touch Makefile.in configure config.h.in
+          ./configure --prefix="$HOME/opensta/cudd" > /dev/null
+          make -j"$(nproc)" install > /dev/null
+          git clone https://github.com/parallaxsw/OpenSTA.git /tmp/OpenSTA
+          git -C /tmp/OpenSTA checkout -q "$OPENSTA_REF"
+          cmake -S /tmp/OpenSTA -B /tmp/OpenSTA/build -DCMAKE_BUILD_TYPE=Release \
+            -DCUDD_DIR="$HOME/opensta/cudd"
+          cmake --build /tmp/OpenSTA/build -j"$(nproc)"
+          mkdir -p "$HOME/opensta/bin"
+          cp /tmp/OpenSTA/build/sta "$HOME/opensta/bin/sta"
+      - name: OpenSTA version
+        run: |
+          echo "$HOME/opensta/bin" >> "$GITHUB_PATH"
+          echo 'puts [sta::version]' | "$HOME/opensta/bin/sta" -no_init -no_splash -exit /dev/stdin
+      - name: Install OpenLEC
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e .
+      - name: Tests
+        run: python -m pytest -q -rs
+      - name: CLI smoke test (gate-level netlist + OpenSTA)
+        run: |
+          lib=examples/liberty/openlec_demo.lib
+          yosys -q -p "read_liberty -lib $lib; read_verilog examples/designs/counter.v; synth -flatten -top counter; dfflibmap -liberty $lib; abc -liberty $lib; opt_clean -purge; write_verilog -noattr counter_cells.v"
+          openlec examples/designs/counter.v --revised counter_cells.v --top counter --liberty $lib --reset rst | tee sta.txt
+          grep -q "LEC    : Equivalent" sta.txt
+          grep -q "(OpenSTA: worst slack" sta.txt
+          sed "0,/XOR2_X1 /s//XNOR2_X1 /" counter_cells.v > counter_cells_bug.v
+          if openlec examples/designs/counter.v --revised counter_cells_bug.v --top counter --liberty $lib; then
+            echo "a wrong cell was not caught"; exit 1
+          fi
 
   docker:
     name: Docker image

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import signal
 import subprocess
 import tempfile
 import threading
@@ -69,52 +71,86 @@ class YosysRunner:
 
         try:
             logger.debug("Executing Yosys script: %s", script_path)
-            try:
-                proc = subprocess.Popen(
-                    [self.yosys_bin, "-s", script_path],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    # No console window per Yosys call when run from the desktop app.
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    text=True,
-                )
-            except FileNotFoundError:
-                raise YosysError(f"Yosys binary '{self.yosys_bin}' not found in PATH.") from None
-            stdout, stderr = self._wait(proc)
+            returncode, stdout, stderr = run_tool(
+                [self.yosys_bin, "-s", script_path],
+                name="Yosys",
+                timeout_seconds=self.timeout_seconds,
+                cancel=self.cancel,
+            )
         finally:
             Path(script_path).unlink(missing_ok=True)
 
-        if proc.returncode != 0:
+        if returncode != 0:
             # Yosys reports errors on stdout (its log), not only on stderr.
             log = stdout + stderr
             errors = [ln.strip() for ln in log.splitlines() if "ERROR:" in ln]
-            detail = "; ".join(errors) or stderr.strip() or f"exit code {proc.returncode}"
+            detail = "; ".join(errors) or stderr.strip() or f"exit code {returncode}"
             logger.error("Yosys execution failed: %s", detail)
             raise YosysError(f"Yosys execution failed: {detail}", log=log)
         return stdout
 
-    def _wait(self, proc: subprocess.Popen[str]) -> tuple[str, str]:
-        """Wait for Yosys, killing it on timeout or cancel."""
-        deadline = (
-            time.monotonic() + self.timeout_seconds if self.timeout_seconds is not None else None
+
+def run_tool(
+    cmd: list[str],
+    *,
+    name: str,
+    timeout_seconds: float | None = None,
+    cancel: threading.Event | None = None,
+    cwd: str | Path | None = None,
+) -> tuple[int, str, str]:
+    """Run an external tool and return (returncode, stdout, stderr).
+
+    The tool and every process it starts (EQY runs make, Yosys and solvers) are
+    killed on timeout or when ``cancel`` is set; that raises YosysError or
+    YosysCancelled with the output so far.
+    """
+    if cancel is not None and cancel.is_set():
+        raise YosysCancelled("Run cancelled.")
+    new_group: dict[str, object] = (
+        {"start_new_session": True}
+        if os.name != "nt"
+        # No console window per call when run from the desktop app.
+        else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    )
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd,
+            **new_group,  # type: ignore[call-overload]
         )
-        while True:
-            step = _POLL_SECONDS if self.cancel is not None else None
-            if deadline is not None:
-                remaining = max(0.0, deadline - time.monotonic())
-                step = remaining if step is None else min(step, remaining)
-            try:
-                stdout, stderr = proc.communicate(timeout=step)
-                return _as_text(stdout), _as_text(stderr)
-            except subprocess.TimeoutExpired:
-                pass
-            cancelled = self.cancel is not None and self.cancel.is_set()
-            timed_out = deadline is not None and time.monotonic() >= deadline
-            if not (cancelled or timed_out):
-                continue
-            proc.kill()
-            stdout, stderr = proc.communicate()
-            log = _as_text(stdout) + _as_text(stderr)
-            if cancelled:
-                raise YosysCancelled("Run cancelled.", log=log)
-            raise YosysError(f"Yosys timed out after {self.timeout_seconds}s.", log=log)
+    except FileNotFoundError:
+        raise YosysError(f"{name} binary '{cmd[0]}' not found in PATH.") from None
+
+    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    while True:
+        step = _POLL_SECONDS if cancel is not None else None
+        if deadline is not None:
+            remaining = max(0.0, deadline - time.monotonic())
+            step = remaining if step is None else min(step, remaining)
+        try:
+            stdout, stderr = proc.communicate(timeout=step)
+            return proc.returncode, _as_text(stdout), _as_text(stderr)
+        except subprocess.TimeoutExpired:
+            pass
+        except KeyboardInterrupt:  # its own session: Ctrl+C would not reach it
+            _kill_tree(proc)
+            raise
+        cancelled = cancel is not None and cancel.is_set()
+        timed_out = deadline is not None and time.monotonic() >= deadline
+        if not (cancelled or timed_out):
+            continue
+        _kill_tree(proc)
+        stdout, stderr = proc.communicate()
+        log = _as_text(stdout) + _as_text(stderr)
+        if cancelled:
+            raise YosysCancelled("Run cancelled.", log=log)
+        raise YosysError(f"{name} timed out after {timeout_seconds}s.", log=log)
+
+
+def _kill_tree(proc: subprocess.Popen[str]) -> None:
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError):
+            pass
+    proc.kill()

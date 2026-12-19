@@ -33,7 +33,8 @@
 OpenLEC is **Python-first and modular**: each step of the flow is a small agent with a clear input and output, which keeps the data flow transparent and each step testable on its own.
 
 ### ✨ Key Features
-- **SAT-Based LEC Flow Integration:** Yosys `equiv_*` style flow integration for equivalence checking.
+- **SAT-Based LEC Flow Integration:** Yosys `equiv_*` style flow integration for equivalence checking, with [EQY](https://github.com/YosysHQ/eqy) as a second engine for unbounded, partitioned proofs.
+- **Standard-cell netlists and real timing:** Liberty cell models for gate-level LEC, and OpenSTA for slack, critical path and power.
 - **IEEE 1801 UPF Support:** Structural parsing and power-domain/isolation intent checks (the UPF file is checked for consistency; the netlist is not yet checked against it).
 - **Agent pipeline:** a fixed sequence of Python agents (parse, UPF, LEC, timing, power, optimize, report) with acceptance gates. Decisions follow fixed rules; no LLM or learned model is involved yet.
 - **Python-Native SDK:** Fast prototyping for EDA algorithms and verification flows.
@@ -172,8 +173,19 @@ openlec <rtl_file> \
 `<rtl_file>` is the golden design. `--revised` is the design to check against it,
 for example a synthesized netlist; without it, the golden file is checked against
 itself and only the optimization passes are verified. Both files must use the same
-top module name. Gate-level netlists made of Yosys internal cells work as-is;
-netlists built from standard-cell libraries are not supported yet (no Liberty input).
+top module name. Gate-level netlists made of Yosys internal cells work as-is; for
+netlists built from a standard-cell library, pass its Liberty file with `--liberty`
+(see below).
+
+Equivalence engines (`--engine`): `native` is the built-in Yosys flow
+(`equiv_*` proof plus a bounded counterexample search). `eqy` runs
+[EQY](https://github.com/YosysHQ/eqy), which splits the designs into partitions and
+proves each one with SymbiYosys (`abc pdr` by default: an unbounded proof). It finds
+bugs deeper than the bounded search and treats X in the golden design as don't-care.
+`auto` (the default) runs the built-in flow and, when it is inconclusive and `eqy` is
+installed, falls back to EQY. EQY, SBY and their solvers come with the
+[OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build); `--eqy PATH` picks
+the executable.
 
 Sequential designs: pass the reset with `--reset <port>` (add `--reset-active-low`
 for an active-low reset). The counterexample search then asserts the reset in the
@@ -187,10 +199,46 @@ each re-verified against the golden design. Each Yosys run is limited to `--time
 seconds (default 3600, `0` for no limit). Any of these options can also come from a
 YAML file passed with `--config` (see `config/default.yaml`); the command line wins.
 
-`--delay-budget` and `--power-budget` are checked against heuristic estimates
-(cell counts, not STA or Liberty power). Going over a budget prints a `Warning:`
-line in the report but never changes PASS/FAIL or the exit code. The budgets
-still decide which optimization passes are accepted.
+`--delay-budget` and `--power-budget` are checked against the measured delay and
+power: from OpenSTA when `--liberty` is given (see below), otherwise from heuristic
+estimates based on cell counts. Going over a budget prints a `Warning:` line in the
+report but never changes PASS/FAIL or the exit code. The budgets still decide which
+optimization passes are accepted.
+
+### Standard-cell netlists, timing and power (Liberty + OpenSTA)
+
+`--liberty <file.lib>` (repeatable) gives the standard-cell libraries a gate-level
+netlist uses, such as sky130 or gf180:
+
+- **Equivalence:** each cell is read as the logic its Liberty `function`/`ff`
+  groups describe, so a netlist from any synthesis tool can be checked against the
+  RTL. Cells without a function (clock gates, fillers, macros) are reported as
+  unknown modules instead of being guessed.
+- **Timing and power:** the design is mapped to the cells of the first library
+  (cells already in the netlist are kept as they are) and timed with
+  [OpenSTA](https://github.com/parallaxsw/OpenSTA). The report shows the worst
+  slack, the critical path, the delay it implies (clock period minus slack), total
+  power and cell area.
+
+Without an SDC file, OpenLEC creates one clock on the clock port (`--clock`, or the
+first port named `clk`, `clock`, `clk_i`, ...; a virtual clock for combinational
+designs) with period `--clock-period` (default: the delay budget) and zero input
+and output delays. `--sdc <file>` uses your constraints instead. Power uses a fixed
+input toggle rate (`--input-activity`, default 0.1 per clock); simulation activity
+(VCD/SAIF) is not read yet. `--sta PATH` picks the OpenSTA executable. If OpenSTA
+is not installed, the check still runs and the report warns that delay and power
+are heuristic estimates.
+
+```bash
+lib=examples/liberty/openlec_demo.lib   # small demo library; use your PDK's .lib
+yosys -p "read_liberty -lib $lib; read_verilog examples/designs/counter.v; synth -flatten -top counter; dfflibmap -liberty $lib; abc -liberty $lib; write_verilog -noattr counter_cells.v"
+openlec examples/designs/counter.v --revised counter_cells.v --top counter --liberty $lib --reset rst
+# Metrics: delay=0.26ns power=2.498uW cells=15 area=42 (OpenSTA: worst slack 9.74ns (met), clock clk @ 10ns, critical path ...)
+```
+
+`examples/liberty/openlec_demo.lib` is a small made-up library for tests and
+examples, not a real process. OpenSTA is built from source (see its README);
+CI builds a pinned version in the `OpenSTA timing` job.
 
 Example: verify a Yosys-synthesized netlist against its RTL:
 
@@ -269,7 +317,7 @@ automatically, or you can pick `yosys.exe` under **Yosys**.
 
 - Expand UPF command coverage beyond structural subset.
 - Check the synthesized netlist against the UPF (isolation and retention cells).
-- Integrate richer timing/power estimation flows.
+- Read simulation activity (VCD/SAIF) for power.
 - Add multi-file netlist partitioning and distributed checks.
 - Improve reporting outputs (HTML/PDF).
 - Integrate local open-source LLM workflows for failure diagnosis.

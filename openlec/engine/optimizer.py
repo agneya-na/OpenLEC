@@ -41,7 +41,7 @@ class Optimizer:
             kind, path = missing[0]
             raise RuntimeError(f"Netlist {kind} not found: {path}")
         try:
-            read = source.read_script()
+            read = source.read_script(cells="blackbox")  # keep mapped cells as they are
         except ValueError as exc:  # bad design source option
             raise RuntimeError(str(exc)) from None
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from openlec.agents import BaseAgent
-from openlec.engine.design_source import DesignSource, as_source
+from openlec.engine.design_source import DesignSource, NetlistLike, as_source, with_liberty
 from openlec.engine.upf_parser import UPFParser
 from openlec.models.schemas import VerificationContext
 
@@ -14,7 +14,7 @@ def _check_source(source: DesignSource, file_label: str) -> str | None:
     missing = source.missing()
     if missing:
         kind, path = missing[0]
-        label = file_label if kind == "file" else "Include directory"
+        label = file_label if kind == "file" else kind[:1].upper() + kind[1:]
         return f"{label} not found: {path}"
     try:
         source.read_script()  # validates include dirs and defines
@@ -28,13 +28,16 @@ class ParsingAgent(BaseAgent):
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         # Single files stay plain paths; multi-file inputs are DesignSources.
-        golden: DesignSource | Path = ctx.golden_source or Path(ctx.rtl_file)
+        golden: NetlistLike = ctx.golden_source or Path(ctx.rtl_file)
         if ctx.revised_source is not None:
-            revised: DesignSource | Path = ctx.revised_source
+            revised: NetlistLike = ctx.revised_source
         elif ctx.revised_file:
             revised = Path(ctx.revised_file)
         else:
             revised = golden  # without --revised: golden checked against itself
+        if ctx.liberty_files:  # cell libraries for gate-level netlists
+            golden = with_liberty(golden, ctx.liberty_files)
+            revised = with_liberty(revised, ctx.liberty_files)
 
         for source, label in ((golden, "RTL file"), (revised, "Revised netlist")):
             reason = _check_source(as_source(source), label)

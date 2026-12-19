@@ -29,12 +29,15 @@ import logging
 import re
 
 from openlec.engine.design_source import NetlistLike, as_source
+from openlec.engine.eqy_engine import EqyEngine
 from openlec.engine.yosys_runner import YosysError, YosysRunner
 from openlec.models.lec_result import LECResult, LECVerdict, ResetSpec
+from openlec.models.schemas import VerificationContext
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BMC_DEPTH = 10
+BACKENDS = ("auto", "native", "eqy")
 
 _FOUND_RE = re.compile(r"Found (\d+) \$equiv cells in")
 _STATUS_RE = re.compile(r"Of those cells (\d+) are proven and (\d+) are unproven")
@@ -53,7 +56,12 @@ class LECEngine:
         runner: YosysRunner | None = None,
         bmc_depth: int = DEFAULT_BMC_DEPTH,
         reset: ResetSpec | None = None,
+        backend: str = "native",
+        eqy: EqyEngine | None = None,
     ):
+        if backend not in BACKENDS:
+            raise ValueError(f"Unknown LEC engine '{backend}' (expected one of: "
+                             f"{', '.join(BACKENDS)})")
         if bmc_depth < 1:
             raise ValueError("bmc_depth must be at least 1")
         if reset is not None and bmc_depth < 2:
@@ -61,6 +69,8 @@ class LECEngine:
         self.runner = runner or YosysRunner()
         self.bmc_depth = bmc_depth
         self.reset = reset
+        self.backend = backend
+        self.eqy = eqy
 
     # ------------------------------------------------------------------ scripts
     @staticmethod
@@ -124,7 +134,43 @@ class LECEngine:
     def run_equivalence_check(
         self, golden_rtl: NetlistLike, revised_rtl: NetlistLike, top_module: str
     ) -> LECResult:
-        """Executes the complete LEC flow and returns a verdict."""
+        """Executes the complete LEC flow and returns a verdict.
+
+        ``native``: the built-in Yosys flow only. ``eqy``: EQY only. ``auto``:
+        the built-in flow, then EQY when it is installed and the built-in flow
+        is inconclusive (ABORT / INCONCLUSIVE).
+        """
+        if self.backend == "eqy":
+            return self._eqy_check(golden_rtl, revised_rtl, top_module)
+        result = self._native_check(golden_rtl, revised_rtl, top_module)
+        if (
+            self.backend == "auto"
+            and result.verdict in (LECVerdict.ABORT, LECVerdict.INCONCLUSIVE)
+            and self.eqy is not None
+            and self.eqy.available()
+        ):
+            logger.info("Built-in LEC inconclusive (%s); trying EQY.", result.message)
+            fallback = self.eqy.run_equivalence_check(golden_rtl, revised_rtl, top_module)
+            return fallback.model_copy(update={
+                "message": f"{fallback.message} (built-in flow: {result.message})",
+                "yosys_log": result.yosys_log + fallback.yosys_log,
+            })
+        return result
+
+    def _eqy_check(self, golden: NetlistLike, revised: NetlistLike, top: str) -> LECResult:
+        if self.eqy is None or not self.eqy.available():
+            name = self.eqy.eqy_bin if self.eqy is not None else "eqy"
+            return LECResult(
+                verdict=LECVerdict.ABORT,
+                message=f"EQY executable '{name}' not found (install it, e.g. from the "
+                "OSS CAD Suite, or use --engine native).",
+                abort_points=1,
+            )
+        return self.eqy.run_equivalence_check(golden, revised, top)
+
+    def _native_check(
+        self, golden_rtl: NetlistLike, revised_rtl: NetlistLike, top_module: str
+    ) -> LECResult:
         try:
             prove_log = self.runner.run_script(
                 self._prove_script(golden_rtl, revised_rtl, top_module)
@@ -250,3 +296,18 @@ class LECEngine:
             abort_points=1,
             yosys_log=exc.log if isinstance(exc, YosysError) else "",
         )
+
+
+def make_lec_engine(ctx: VerificationContext, runner: YosysRunner) -> LECEngine:
+    """The LEC engine a verification run asks for (backend, reset, depth, EQY)."""
+    eqy = EqyEngine(
+        eqy_bin=ctx.eqy_exec,
+        yosys_bin=runner.yosys_bin,
+        engine=ctx.eqy_engine,
+        timeout_seconds=runner.timeout_seconds,
+        cancel=runner.cancel,
+    )
+    return LECEngine(
+        runner, bmc_depth=ctx.bmc_depth, reset=ctx.reset_spec(),
+        backend=ctx.lec_backend, eqy=eqy,
+    )

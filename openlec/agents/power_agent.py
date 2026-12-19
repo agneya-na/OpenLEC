@@ -1,5 +1,8 @@
-"""Power gate (placeholder estimator until Liberty/VCD integration)."""
+"""Power gate: OpenSTA with Liberty files (measured by the timing agent),
+else the heuristic estimate."""
 from __future__ import annotations
+
+from dataclasses import replace
 
 from openlec.agents import BaseAgent
 from openlec.engine.power_estimator import PowerEstimator
@@ -17,9 +20,12 @@ class PowerAgent(BaseAgent):
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         if ctx.halted:
             return ctx
-        power = self.estimator.estimate(ctx.revised_netlist or "", ctx.top_module)
         prev = ctx.metrics or DesignMetrics()
-        ctx.metrics = DesignMetrics(delay_ns=prev.delay_ns, power_uw=power, area_cells=prev.area_cells)
+        if not prev.from_sta:
+            power = self.estimator.estimate(ctx.revised_netlist or "", ctx.top_module)
+            ctx.metrics = replace(prev, power_uw=power)
+        assert ctx.metrics is not None
+        power = ctx.metrics.power_uw
         if ctx.baseline_metrics is None:  # timing ran first, so delay+power+area are all set
             ctx.baseline_metrics = ctx.metrics
         if power > ctx.power_budget_uw:
