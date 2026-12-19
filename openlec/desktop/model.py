@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -60,6 +61,10 @@ class RunResult:
 
 class InputError(ValueError):
     """The request cannot be run; the message is shown to the user as-is."""
+
+
+class RunCancelled(Exception):
+    """The user cancelled the run."""
 
 
 # ---------------------------------------------------------------- defines
@@ -213,8 +218,12 @@ class _ListHandler(logging.Handler):
         self.lines.append(self.format(record))
 
 
-def run_request(req: RunRequest) -> RunResult:
-    """Validate the request and run the full verification flow (blocking)."""
+def run_request(req: RunRequest, cancel: threading.Event | None = None) -> RunResult:
+    """Validate the request and run the full verification flow (blocking).
+
+    Setting ``cancel`` kills the running Yosys and stops the flow; the call then
+    raises RunCancelled.
+    """
     golden, revised, warnings = build_sources(req)
     ctx = make_context(req, golden, revised)
     yosys = resolve_yosys(req.yosys_path)
@@ -228,12 +237,14 @@ def run_request(req: RunRequest) -> RunResult:
     old_path = os.environ.get("PATH", "")
     os.environ["PATH"] = yosys_environment(yosys)["PATH"]  # DLLs for OSS CAD Suite Yosys
     try:
-        runner = YosysRunner(str(yosys), timeout_seconds=req.timeout_seconds)
+        runner = YosysRunner(str(yosys), timeout_seconds=req.timeout_seconds, cancel=cancel)
         report = AgenticOrchestrator(ctx, runner).run_verification_flow()
     finally:
         os.environ["PATH"] = old_path
         root.removeHandler(handler)
         root.setLevel(previous_level)
+    if cancel is not None and cancel.is_set():
+        raise RunCancelled("Run cancelled.")
     return RunResult(report=report, warnings=warnings, log="\n".join(handler.lines),
                      yosys=str(yosys))
 

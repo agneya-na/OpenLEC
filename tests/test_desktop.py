@@ -6,6 +6,7 @@ open a window (e.g. Linux CI without a display); real runs need Yosys.
 from __future__ import annotations
 
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -285,6 +286,50 @@ def test_window_detects_top_module(tk_root, tmp_path):
     app.detect_top()
 
     assert app.top_var.get() == "top"
+
+
+def test_window_cancel_stops_a_run(tk_root):
+    started = threading.Event()
+
+    def slow_run(req):
+        started.set()
+        app._cancel.wait(30)  # a real run would see Yosys killed here
+        return _fake_result(True)
+
+    app = app_mod.OpenLECApp(tk_root, run=slow_run)
+    app.golden.set(DesignInputs(files=["g.v"]))
+    app.top_var.set("top")
+
+    app.start_run()
+    assert started.wait(10)
+    assert "disabled" not in app.cancel_button.state()
+    app.cancel_run()
+    _wait(app)
+
+    assert app.verdict.cget("text") == "Cancelled"
+    assert "disabled" in app.cancel_button.state()
+    assert "disabled" not in app.run_button.state()
+
+
+def test_run_request_raises_when_cancelled(tmp_path, monkeypatch):
+    rtl = _write(tmp_path / "top.v", TOP)
+    cancel = threading.Event()
+
+    class _Orchestrator:
+        def __init__(self, ctx, runner):
+            assert runner.cancel is cancel
+
+        def run_verification_flow(self):
+            cancel.set()  # as if Cancel was pressed mid-run
+            return VerificationReport(passed=False, summary="partial")
+
+    monkeypatch.setattr(model, "AgenticOrchestrator", _Orchestrator)
+    monkeypatch.setattr(model, "resolve_yosys", lambda path: Path("yosys"))
+    monkeypatch.setattr(model, "yosys_version", lambda path: "Yosys 0.33")
+    req = RunRequest(golden=DesignInputs(files=[str(rtl)]), top_module="top")
+
+    with pytest.raises(model.RunCancelled):
+        model.run_request(req, cancel=cancel)
 
 
 @requires_yosys

@@ -243,8 +243,8 @@ openlec -F examples/designs/sv/accum_top.f --top accum_top
 
 OpenLEC also has a desktop window: add golden and revised files or `.f` file lists,
 set the top module (or click **Detect**), include directories, defines, UPF and budgets,
-then click **Run verification** (or press F5). Results show a PASS/FAIL verdict, the
-UPF checks, metrics, optimization steps, the counterexample and the full report, which
+then click **Run verification** (or press F5). **Cancel** (or Esc) stops a run and kills
+Yosys. Results show a PASS/FAIL verdict, the UPF checks, metrics, optimization steps, the counterexample and the full report, which
 you can save. The last-used inputs are remembered.
 
 - From a Python install: `openlec-gui` (or `python -m openlec.desktop`).

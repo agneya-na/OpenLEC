@@ -20,6 +20,7 @@ from openlec import __version__
 from openlec.desktop.model import (
     DesignInputs,
     InputError,
+    RunCancelled,
     RunRequest,
     RunResult,
     find_yosys,
@@ -105,10 +106,12 @@ class OpenLECApp:
     def __init__(
         self,
         root: tk.Tk | tk.Toplevel,
-        run: Callable[[RunRequest], RunResult] = run_request,
+        run: Callable[[RunRequest], RunResult] | None = None,
     ) -> None:
         self.root = root
-        self._run = run
+        # Set by Cancel; the default run passes it to Yosys, which is then killed.
+        self._cancel = threading.Event()
+        self._run = run or (lambda req: run_request(req, cancel=self._cancel))
         self._results: queue.Queue[tuple[str, object]] = queue.Queue()
         self.running = False
         self.last_result: RunResult | None = None
@@ -129,6 +132,7 @@ class OpenLECApp:
 
         for key in ("<F5>", "<Control-Return>"):
             root.bind(key, lambda _event: self.start_run())
+        root.bind("<Escape>", lambda _event: self.cancel_run())
         self.status = tk.StringVar(value="Ready.")
         ttk.Label(root, textvariable=self.status, anchor="w", padding=(10, 2)).pack(fill=tk.X)
         self.apply_request(load_settings())
@@ -199,6 +203,9 @@ class OpenLECApp:
         self.run_button = ttk.Button(run_bar, text="▶  Run verification (F5)",
                                      style="Run.TButton", command=self.start_run)
         self.run_button.pack(side=tk.LEFT)
+        self.cancel_button = ttk.Button(run_bar, text="Cancel (Esc)", command=self.cancel_run)
+        self.cancel_button.state(["disabled"])
+        self.cancel_button.pack(side=tk.LEFT, padx=(6, 0))
         self.progress = ttk.Progressbar(run_bar, mode="determinate", length=180, value=0)
         self.progress.pack(side=tk.LEFT, padx=10)
         return frame
@@ -356,7 +363,9 @@ class OpenLECApp:
             return
         save_settings(req)
         self.running = True
+        self._cancel.clear()
         self.run_button.state(["disabled"])
+        self.cancel_button.state(["!disabled"])
         self.progress.configure(mode="indeterminate")
         self.progress.start(12)
         self.verdict.configure(text="Running…", foreground=IDLE_COLOR)
@@ -364,9 +373,21 @@ class OpenLECApp:
         threading.Thread(target=self._worker, args=(req,), daemon=True).start()
         self.root.after(100, self._poll)
 
+    def cancel_run(self) -> None:
+        if not self.running or self._cancel.is_set():
+            return
+        self._cancel.set()
+        self.cancel_button.state(["disabled"])
+        self.status.set("Cancelling: stopping Yosys…")
+
     def _worker(self, req: RunRequest) -> None:
         try:
-            self._results.put(("ok", self._run(req)))
+            result = self._run(req)
+            if self._cancel.is_set():
+                raise RunCancelled("Run cancelled.")
+            self._results.put(("ok", result))
+        except RunCancelled as exc:
+            self._results.put(("cancelled", str(exc)))
         except InputError as exc:
             self._results.put(("input", str(exc)))
         except Exception as exc:  # noqa: BLE001 - show any crash instead of hanging
@@ -382,9 +403,14 @@ class OpenLECApp:
         self.progress.stop()
         self.progress.configure(mode="determinate", value=0)
         self.run_button.state(["!disabled"])
+        self.cancel_button.state(["disabled"])
         if kind == "ok":
             assert isinstance(payload, RunResult)
             self.show_result(payload)
+        elif kind == "cancelled":
+            self.verdict.configure(text="Cancelled", foreground=IDLE_COLOR)
+            self.summary.configure(text="The run was cancelled; no result.")
+            self.status.set("Cancelled. Ready.")
         else:
             self.verdict.configure(text="Not run", foreground=FAIL_COLOR)
             self.summary.configure(text=str(payload))

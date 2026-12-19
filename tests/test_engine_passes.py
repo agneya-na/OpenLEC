@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import shutil
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -16,7 +18,7 @@ from openlec.engine.netlist_stats import NetlistStats, parse_stat_json
 from openlec.engine.optimizer import Optimizer
 from openlec.engine.power_estimator import PowerEstimator
 from openlec.engine.timing_estimator import TimingEstimator
-from openlec.engine.yosys_runner import YosysError, YosysRunner, quote_path
+from openlec.engine.yosys_runner import YosysCancelled, YosysError, YosysRunner, quote_path
 from openlec.models.optimization_step import StepVerdict
 from openlec.models.schemas import VerificationContext
 
@@ -88,6 +90,24 @@ class TestYosysRunner:
 
         with pytest.raises(YosysError, match="timed out"):
             runner.run_script("import time\ntime.sleep(10)\n")
+
+    def test_cancel_kills_a_running_script(self):
+        cancel = threading.Event()
+        runner = YosysRunner(sys.executable, cancel=cancel)
+        threading.Timer(0.3, cancel.set).start()
+        start = time.monotonic()
+
+        with pytest.raises(YosysCancelled):
+            runner.run_script("import time\ntime.sleep(30)\n")
+
+        assert time.monotonic() - start < 10
+
+    def test_cancelled_runner_does_not_start_yosys(self):
+        cancel = threading.Event()
+        cancel.set()
+
+        with pytest.raises(YosysCancelled):
+            YosysRunner("definitely-not-yosys-xyz", cancel=cancel).run_script("")
 
     def test_missing_binary_raises(self):
         with pytest.raises(YosysError, match="not found"):
