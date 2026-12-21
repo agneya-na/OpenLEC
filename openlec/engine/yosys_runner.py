@@ -86,9 +86,9 @@ class YosysRunner:
             # Yosys reports errors on stdout (its log), not only on stderr.
             log = stdout + stderr
             errors = [ln.strip() for ln in log.splitlines() if "ERROR:" in ln]
+            if errors and is_pip_yosys(self.yosys_bin) and "/tmp/" in errors[0]:
+                errors.append("yowasp-yosys cannot read files in /tmp; move them elsewhere")
             detail = "; ".join(errors) or stderr.strip() or f"exit code {returncode}"
-            if is_pip_yosys(self.yosys_bin) and "/tmp/" in detail:
-                detail += " (yowasp-yosys cannot read files in /tmp; move them to another folder)"
             logger.error("Yosys execution failed: %s", detail)
             raise YosysError(f"Yosys execution failed: {detail}", log=log)
         return stdout
