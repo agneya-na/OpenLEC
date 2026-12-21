@@ -9,6 +9,7 @@ from openlec.agents.optimization_agent import OptimizationAgent
 from openlec.agents.parsing_agent import ParsingAgent
 from openlec.agents.power_agent import PowerAgent
 from openlec.agents.power_intent_agent import PowerIntentAgent
+from openlec.agents.power_netlist_agent import PowerNetlistAgent
 from openlec.agents.reporting_agent import ReportingAgent
 from openlec.agents.timing_agent import TimingAgent
 from openlec.engine.yosys_runner import YosysRunner
@@ -24,6 +25,7 @@ class AgenticOrchestrator:
         self.agents: list[BaseAgent] = [
             ParsingAgent(),
             PowerIntentAgent(),
+            PowerNetlistAgent(self.runner),
             EquivalenceAgent(self.runner),
             TimingAgent(self.runner),
             PowerAgent(self.runner),

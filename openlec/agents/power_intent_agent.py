@@ -12,10 +12,7 @@ class PowerIntentAgent(BaseAgent):
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         if ctx.halted or ctx.upf_intent is None:
             return ctx
-        # Checks the UPF file for consistency only. No netlist data is passed:
-        # building it from the UPF's own strategies (as before) made the
-        # ISO_NOT_IMPLEMENTED check compare the UPF with itself, so it could
-        # never fail. A real netlist isolation check is future work.
+        # The UPF file only; PowerNetlistAgent checks the netlist against it.
         checker = UPFChecker(ctx.upf_intent)
         ctx.upf_checks = checker.run_all_checks()
         for family, result in ctx.upf_checks.items():

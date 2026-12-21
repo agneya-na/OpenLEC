@@ -70,6 +70,14 @@ def _flag(chunk: str, name: str) -> bool:
     return re.search(rf"-{name}\b", chunk) is not None
 
 
+def _paths(chunk: str, name: str) -> list[str]:
+    return [p.strip("/") for p in (_option(chunk, name) or "").split()]
+
+
+def _present(chunk: str, *names: str) -> list[str]:
+    return [f"-{name}" for name in names if _flag(chunk, name)]
+
+
 class UPFParseError(ValueError):
     """The UPF file contains a value the parser cannot accept."""
 
@@ -181,6 +189,10 @@ class UPFParser:
             isolation_signal=_option(chunk, "isolation_signal"),
             isolation_sense=_enum_option(IsolationSense, sense, command, "isolation_sense"),
             location=_checked(location, _LOCATIONS, command, "location"),
+            elements=_paths(chunk, "elements"),
+            excluded=_paths(chunk, "exclude_elements"),
+            no_isolation=_flag(chunk, "no_isolation"),
+            unchecked_options=_present(chunk, "source", "sink", "diff_supply_only"),
         ))
 
     @staticmethod
@@ -236,4 +248,5 @@ class UPFParser:
             retention_ground_net=_option(chunk, "retention_ground_net"),
             save_signal=_option(chunk, "save_signal"),
             restore_signal=_option(chunk, "restore_signal"),
+            unchecked_options=_present(chunk, "elements", "exclude_elements", "no_retention"),
         ))

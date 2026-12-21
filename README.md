@@ -35,7 +35,7 @@ OpenLEC is **Python-first and modular**: each step of the flow is a small agent 
 ### ✨ Key Features
 - **SAT-Based LEC Flow Integration:** Yosys `equiv_*` style flow integration for equivalence checking, with [EQY](https://github.com/YosysHQ/eqy) as a second engine for unbounded, partitioned proofs.
 - **Standard-cell netlists and real timing:** Liberty cell models for gate-level LEC, and OpenSTA for slack, critical path and power.
-- **IEEE 1801 UPF Support:** Structural parsing and power-domain/isolation intent checks (the UPF file is checked for consistency; the netlist is not yet checked against it).
+- **IEEE 1801 UPF Support:** Structural parsing, consistency checks of the UPF file, and a check that the netlist really isolates and retains what the UPF asks for.
 - **Agent pipeline:** a fixed sequence of Python agents (parse, UPF, LEC, timing, power, optimize, report) with acceptance gates. Decisions follow fixed rules; no LLM or learned model is involved yet.
 - **Python-Native SDK:** Fast prototyping for EDA algorithms and verification flows.
 - **Tapeout-Oriented Design:** Built to evolve toward real low-power signoff-style flows.
@@ -271,6 +271,23 @@ openlec examples/designs/counter.v --revised counter_cells.v --top counter --lib
 examples, not a real process. OpenSTA is built from source (see its README);
 CI builds a pinned version in the `OpenSTA timing` job.
 
+### Checking a netlist against its UPF
+
+With `--upf` and `--revised`, OpenLEC checks that the netlist implements the power intent:
+every output of a switched domain must be clamped to the right value when the isolation
+signal is active, and every register of a retention domain must be connected to the save and
+restore signals. Keep the domain's instances in the netlist (do not flatten them):
+
+```bash
+yosys -p "read_verilog examples/designs/power_gated.v; synth -top power_gated; write_verilog -noattr gated_syn.v"
+openlec examples/designs/power_gated.v --revised gated_syn.v --top power_gated \
+  --upf examples/upf/power_gated.upf --reset rst
+# UPF isolation cells: PASS
+# UPF retention cells: PASS
+```
+
+Rules and limits: [docs/UPF_SUPPORT.md](docs/UPF_SUPPORT.md).
+
 ### Multi-file and SystemVerilog designs
 
 SystemVerilog is read with Yosys's built-in `read_verilog -sv`, which covers only part of
@@ -340,7 +357,6 @@ automatically, or you can pick `yosys.exe` under **Yosys**.
 ## 🗺 Roadmap
 
 - Expand UPF command coverage beyond structural subset.
-- Check the synthesized netlist against the UPF (isolation and retention cells).
 - Read simulation activity (VCD/SAIF) for power.
 - Add multi-file netlist partitioning and distributed checks.
 - Improve reporting outputs (HTML/PDF).

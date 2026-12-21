@@ -56,6 +56,9 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    read (`design -reset-vlog`) so they cannot leak between golden and revised.
 2. `PowerIntentAgent` runs structural UPF checks; a failed isolation check
    **halts** the pipeline (an un-isolated switched domain is a hard error).
+   With a separate revised design, `PowerNetlistAgent` (`engine/upf_netlist.py`)
+   then checks that the netlist implements the isolation and retention
+   strategies; a violation there fails the run without halting it.
 3. `EquivalenceAgent` runs `LECEngine` (Conformal: `COMPARE` / `ANALYZE ABORT`).
    Each design is loaded into its own Yosys design (`design -stash`) and
    flattened, then the `equiv_make/simple/induct/status` flow tries to prove
