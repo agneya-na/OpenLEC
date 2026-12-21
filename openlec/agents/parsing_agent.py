@@ -5,7 +5,9 @@ from pathlib import Path
 
 from openlec.agents import BaseAgent
 from openlec.engine.design_source import DesignSource, NetlistLike, as_source, with_liberty
+from openlec.engine.frontend import select_reader
 from openlec.engine.upf_parser import UPFParser
+from openlec.engine.yosys_runner import YosysRunner
 from openlec.models.schemas import VerificationContext
 
 
@@ -26,6 +28,9 @@ def _check_source(source: DesignSource, file_label: str) -> str | None:
 class ParsingAgent(BaseAgent):
     name = "parsing"
 
+    def __init__(self, runner: YosysRunner | None = None) -> None:
+        self.runner = runner or YosysRunner()
+
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         # Single files stay plain paths; multi-file inputs are DesignSources.
         golden: NetlistLike = ctx.golden_source or Path(ctx.rtl_file)
@@ -44,6 +49,13 @@ class ParsingAgent(BaseAgent):
             if reason:
                 ctx.halt(reason)
                 return ctx
+        try:
+            same = revised is golden
+            golden = self._with_reader(ctx, golden)
+            revised = golden if same else self._with_reader(ctx, revised)
+        except ValueError as exc:
+            ctx.halt(f"Design input error: {exc}")
+            return ctx
 
         if ctx.upf_file:
             upf = Path(ctx.upf_file)
@@ -65,3 +77,10 @@ class ParsingAgent(BaseAgent):
             + (f", UPF domains={ctx.upf_intent.domain_names()}" if ctx.upf_intent else ""),
         )
         return ctx
+
+    def _with_reader(self, ctx: VerificationContext, netlist: NetlistLike) -> NetlistLike:
+        source = as_source(netlist)
+        chosen, warning = select_reader(source, ctx.top_module, ctx.frontend, self.runner)
+        if warning:
+            ctx.warnings.append(warning)
+        return netlist if chosen is source else chosen

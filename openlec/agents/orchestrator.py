@@ -22,7 +22,7 @@ class AgenticOrchestrator:
         self.ctx = ctx
         self.runner = runner or YosysRunner()
         self.agents: list[BaseAgent] = [
-            ParsingAgent(),
+            ParsingAgent(self.runner),
             PowerIntentAgent(),
             EquivalenceAgent(self.runner),
             TimingAgent(self.runner),

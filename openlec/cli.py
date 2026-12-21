@@ -19,6 +19,7 @@ from openlec.config import (
     load_config_file,
 )
 from openlec.engine.design_source import (
+    FRONTENDS,
     DesignSource,
     DesignSourceError,
     collect_source,
@@ -75,6 +76,12 @@ def _build_parser() -> argparse.ArgumentParser:
                         metavar="NAME[=VALUE]", help="Define a Verilog macro")
     shared.add_argument("--sv", action="store_true",
                         help="Read every file as SystemVerilog (.sv/.svh always are)")
+    shared.add_argument(
+        "--frontend", choices=FRONTENDS, default=None,
+        help="SystemVerilog reader. auto (default): Yosys's built-in one, then slang when "
+        "that fails and Yosys has it; yosys: built-in only; slang: slang only. Designs "
+        "without SystemVerilog files always use the built-in one",
+    )
 
     parser.add_argument("--upf", default=None, help="IEEE 1801 UPF file")
     parser.add_argument("--top", required=True, help="Top module name")
@@ -207,6 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             revised_file=str(revised.files[0]) if revised else None,
             top_module=args.top,
             upf_file=args.upf or file_cfg.get("upf_file"),
+            frontend=_pick(args.frontend, file_cfg, "frontend", "auto"),
             iterations=_pick(args.iterations, file_cfg, "iterations", 0),
             delay_budget_ns=_pick(args.delay_budget, file_cfg, "delay_budget_ns", 10.0),
             power_budget_uw=_pick(args.power_budget, file_cfg, "power_budget_uw", 1000.0),
@@ -227,6 +235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if config.lec_backend not in ("auto", "native", "eqy"):
             raise _UsageError(f"engine must be auto, native or eqy (got '{config.lec_backend}')")
+        if config.frontend not in FRONTENDS:
+            raise _UsageError(f"frontend must be auto, yosys or slang (got '{config.frontend}')")
         if config.iterations < 0:
             raise _UsageError("--iterations must be 0 or more")
         if config.bmc_depth < 1 or (config.reset_signal and config.bmc_depth < 2):

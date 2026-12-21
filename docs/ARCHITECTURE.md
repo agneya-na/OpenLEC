@@ -54,6 +54,8 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    `revised_source` (`engine/design_source.py`); every engine reads a
    `DesignSource` or a plain path, and each side's macros are reset before it is
    read (`design -reset-vlog`) so they cannot leak between golden and revised.
+   `engine/frontend.py` picks the SystemVerilog reader: Yosys's built-in one, or
+   slang when that fails (`--frontend`).
 2. `PowerIntentAgent` runs structural UPF checks; a failed isolation check
    **halts** the pipeline (an un-isolated switched domain is a hard error).
 3. `EquivalenceAgent` runs `LECEngine` (Conformal: `COMPARE` / `ANALYZE ABORT`).
