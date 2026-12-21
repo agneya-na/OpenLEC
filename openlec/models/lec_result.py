@@ -24,6 +24,10 @@ class LECResult(BaseModel):
     abort_points: int = 0
     nonequivalent_points: int = 0
     counterexample: str = ""
+    # Signals whose compare points are not proven, e.g. "acc[15:0]", and golden
+    # registers that no register in the revised design matches by name.
+    unproven_signals: list[str] = []
+    unmatched_registers: list[str] = []
     yosys_log: str = ""
 
 

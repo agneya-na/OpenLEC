@@ -25,6 +25,10 @@ class YosysCancelled(YosysError):
     """The run was cancelled (the ``cancel`` event was set)."""
 
 
+class YosysTimeout(YosysError):
+    """The run took longer than its time limit."""
+
+
 # How often a running Yosys checks the cancel event and the timeout.
 _POLL_SECONDS = 0.2
 
@@ -61,8 +65,12 @@ class YosysRunner:
         # every later call raises YosysCancelled right away.
         self.cancel = cancel
 
-    def run_script(self, script_content: str) -> str:
-        """Write the script to a temp file, run it, and return Yosys stdout."""
+    def run_script(self, script_content: str, limit_seconds: float | None = None) -> str:
+        """Write the script to a temp file, run it, and return Yosys stdout.
+
+        ``limit_seconds`` can shorten this run's time limit, never extend it.
+        """
+        limits = [t for t in (self.timeout_seconds, limit_seconds) if t is not None]
         if self.cancel is not None and self.cancel.is_set():
             raise YosysCancelled("Run cancelled.")
         with tempfile.NamedTemporaryFile(mode="w", suffix=".ys", delete=False) as f:
@@ -74,7 +82,7 @@ class YosysRunner:
             returncode, stdout, stderr = run_tool(
                 [self.yosys_bin, "-s", script_path],
                 name="Yosys",
-                timeout_seconds=self.timeout_seconds,
+                timeout_seconds=min(limits, default=None),
                 cancel=self.cancel,
             )
         finally:
@@ -143,7 +151,7 @@ def run_tool(
         log = _as_text(stdout) + _as_text(stderr)
         if cancelled:
             raise YosysCancelled("Run cancelled.", log=log)
-        raise YosysError(f"{name} timed out after {timeout_seconds}s.", log=log)
+        raise YosysTimeout(f"{name} timed out after {timeout_seconds}s.", log=log)
 
 
 def _kill_tree(proc: subprocess.Popen[str]) -> None:

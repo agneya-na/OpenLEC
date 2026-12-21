@@ -2,6 +2,8 @@
 openlec:
   yosys_path: "yosys"
   timeout_seconds: 3600      # per Yosys run; 0 = no limit
+  part_timeout_seconds: 60   # per proof step and counterexample search; 0 = no limit
+  # jobs: 4                  # proof steps to run at the same time
   engine: auto              # auto | native | eqy
   # eqy_path: /opt/oss-cad-suite/bin/eqy
   bmc_depth: 10              # cycles the counterexample search explores

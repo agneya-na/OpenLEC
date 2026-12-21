@@ -199,7 +199,7 @@ def test_lec_script_resets_macros_before_each_design(tmp_path):
     class _Runner:
         script = ""
 
-        def run_script(self, script):
+        def run_script(self, script, limit_seconds=None):
             _Runner.script = script
             return "Found 1 $equiv cells in equiv:\n  Of those cells 1 are proven and 0 are unproven.\n"
 
@@ -222,7 +222,7 @@ def test_bad_design_option_aborts_lec_instead_of_crashing(tmp_path, monkeypatch)
     src = DesignSource.from_paths([tmp_path / "a.v"], [tmp_path / "inc dir"])
 
     class _NeverRun:
-        def run_script(self, script):
+        def run_script(self, script, limit_seconds=None):
             raise AssertionError("Yosys must not run with an invalid design source")
 
     result = LECEngine(_NeverRun()).run_equivalence_check(src, src, "top")

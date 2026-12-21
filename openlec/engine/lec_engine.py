@@ -4,21 +4,30 @@ The check runs in two phases (Conformal analogue in brackets):
 
 1. Prove   [READ DESIGN / ANALYZE SETUP / COMPARE]
    Each design is read into its own Yosys design (``design -stash``), so
-   designs that share submodule names never collide, then flattened. The
-   ``equiv_make`` / ``equiv_simple`` / ``equiv_induct`` / ``equiv_status``
-   flow tries to prove every compare point.
+   designs that share submodule names never collide, then flattened.
+   ``equiv_make`` pairs signals by name; every pair is a compare point and also
+   cuts the logic, so each proof only spans the logic between compare points.
+   Cells that are the same on both sides are merged, and the rest is lowered to
+   simple gates. Open points go through ``proof_steps``: ABC merges logic that
+   is equal on both sides, which settles most of them; then induction over the
+   whole design, an X-aware check, and, when the design is too big for that,
+   separate proofs per signal. Each step has a time limit.
 2. Refute  [ANALYZE ABORT]
    Only when compare points stay unproven: a miter of the two designs is
    bounded-model-checked from an all-zero initial state. A model is a real
    counterexample (NONEQUIVALENT). No model within the bound means the
-   result is inconclusive (ABORT).
+   result is inconclusive (ABORT), and the unproven signals are listed.
 
-With a reset (``ResetSpec``) the bounded check starts by asserting the reset
-for the first cycle, so it explores states reachable from reset, and it also
+With a reset (``ResetSpec``) the bounded check starts from unknown registers and
+asserts the reset for the first cycle, so it explores states reachable from reset, and it also
 runs after a successful proof. ``equiv_induct`` proves only the induction
 step (the designs never diverge once their outputs agree); the reset-based
 bounded check supplies the missing base case, so two designs that differ
 right after reset (for example in a reset value) are reported NONEQUIVALENT.
+
+A proven point means "equal now if every point was equal before", so points
+proven by different steps can be combined, but only a run where *all* points
+are proven is EQUIVALENT.
 
 The verdict comes from the counts that ``equiv_status`` prints and from the
 SAT result line, not from searching the log for keywords.
@@ -26,23 +35,47 @@ SAT result line, not from searching the log for keywords.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import tempfile
+from pathlib import Path
 
 from openlec.engine.design_source import NetlistLike, as_source
 from openlec.engine.eqy_engine import EqyEngine
-from openlec.engine.yosys_runner import YosysError, YosysRunner
+from openlec.engine.proof_steps import (
+    DEFAULT_PART_TIMEOUT_SECONDS,
+    END_MARK,
+    PAIRED,
+    REGISTERS_MARK,
+    WIRES_MARK,
+    ProofSteps,
+    signal_ranges,
+    unmatched_registers,
+    unproven_points,
+)
+from openlec.engine.yosys_runner import YosysError, YosysRunner, YosysTimeout, quote_path
 from openlec.models.lec_result import LECResult, LECVerdict, ResetSpec
 from openlec.models.schemas import VerificationContext
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BMC_DEPTH = 10
+SHORT_BMC_DEPTH = 3  # searched first
 BACKENDS = ("auto", "native", "eqy")
 
 _FOUND_RE = re.compile(r"Found (\d+) \$equiv cells in")
 _STATUS_RE = re.compile(r"Of those cells (\d+) are proven and (\d+) are unproven")
 _CEX_FOUND = "SAT proof finished - model found: FAIL!"
 _CEX_TABLE_RE = re.compile(r"^[ \t]*Time[ \t]+Signal Name", re.MULTILINE)
+
+# Public names of the wires that registers drive.
+_LIST_REGISTERS = (
+    f"log {REGISTERS_MARK}\n"
+    "select -list t:$*dff* t:$_*DFF* %u %co1:+[Q] w:* %i\n"
+    f"log {END_MARK}\n"
+)
+# Plain flip-flops: the Yosys SAT passes do not model enable and reset pins.
+_PLAIN_REGISTERS = "opt_expr\nopt_clean\nopt -nodffe -nosdff\ndffunmap\n"
 
 
 class LECEngine:
@@ -58,6 +91,8 @@ class LECEngine:
         reset: ResetSpec | None = None,
         backend: str = "native",
         eqy: EqyEngine | None = None,
+        part_timeout_seconds: float | None = DEFAULT_PART_TIMEOUT_SECONDS,
+        jobs: int | None = None,
     ):
         if backend not in BACKENDS:
             raise ValueError(f"Unknown LEC engine '{backend}' (expected one of: "
@@ -66,7 +101,11 @@ class LECEngine:
             raise ValueError("bmc_depth must be at least 1")
         if reset is not None and bmc_depth < 2:
             raise ValueError("bmc_depth must be at least 2 when a reset is given")
+        if jobs is not None and jobs < 1:
+            raise ValueError("jobs must be at least 1")
         self.runner = runner or YosysRunner()
+        self.part_timeout_seconds = part_timeout_seconds
+        self.jobs = jobs or min(4, os.cpu_count() or 1)
         self.bmc_depth = bmc_depth
         self.reset = reset
         self.backend = backend
@@ -74,8 +113,13 @@ class LECEngine:
 
     # ------------------------------------------------------------------ scripts
     @staticmethod
-    def _load_pair_script(golden: NetlistLike, revised: NetlistLike, top: str) -> str:
-        """READ DESIGN + ANALYZE SETUP: load each side in isolation as `gold` / `gate`."""
+    def _load_pair_script(
+        golden: NetlistLike, revised: NetlistLike, top: str, for_proof: bool = False
+    ) -> str:
+        """READ DESIGN + ANALYZE SETUP: load each side in isolation as `gold` / `gate`.
+
+        ``for_proof`` also lists the golden registers and simplifies the flip-flops.
+        """
 
         def prepare(design: NetlistLike, stash: str) -> str:
             return (
@@ -84,8 +128,10 @@ class LECEngine:
                 "proc\n"
                 "flatten\n"
                 "memory\n"
-                "async2sync\n"
-                "opt_clean\n"
+                + (_LIST_REGISTERS if for_proof and stash == "gold" else "")
+                + "async2sync\n"
+                + (_PLAIN_REGISTERS if for_proof else "")
+                + "opt_clean\n"
                 f"design -stash {stash}\n"
             )
 
@@ -96,26 +142,48 @@ class LECEngine:
             + f"design -copy-from gate -as gate {top}\n"
         )
 
-    def _prove_script(self, golden: NetlistLike, revised: NetlistLike, top: str) -> str:
-        return self._load_pair_script(golden, revised, top) + (
+    def _prove_script(
+        self, golden: NetlistLike, revised: NetlistLike, top: str, workdir: Path
+    ) -> str:
+        """Pair up compare points, lower the logic to gates, and save the result."""
+        return self._load_pair_script(golden, revised, top, for_proof=True) + (
             "equiv_make gold gate equiv\n"
             "hierarchy -top equiv\n"
-            "equiv_simple\n"
-            "equiv_induct\n"
+            "opt_clean\n"
+            # Before lowering, which can order equal operators differently per side.
+            "opt_merge -share_all\n"
+            "opt_clean\n"
+            "alumacc\n"
+            "techmap\n"
+            "opt_expr\n"
+            "opt_merge -share_all\n"
+            "opt_clean\n"
+            "dffunmap\n"
+            # Short, stable names, so that later steps can select single points.
+            "rename -enumerate -pattern EQ_% t:$equiv\n"
+            f"write_rtlil {quote_path(workdir / PAIRED)}\n"
+            f"log {WIRES_MARK}\n"
+            "select -list equiv/w:*\n"
+            f"log {END_MARK}\n"
             "equiv_status\n"
         )
 
-    def _refute_script(self, golden: NetlistLike, revised: NetlistLike, top: str) -> str:
+    def _refute_script(
+        self, golden: NetlistLike, revised: NetlistLike, top: str, depth: int | None = None
+    ) -> str:
+        # After a reset, registers it does not set are unknown (X), as in a real
+        # start-up; a golden X matches anything, so they cannot cause a false alarm.
+        start = "-set-init-zero" if self.reset is None else "-set-init-undef"
         return self._load_pair_script(golden, revised, top) + (
-            "miter -equiv -flatten -make_assert -ignore_gold_x gold gate miter\n"
+            "miter -equiv -flatten -make_assert -make_outputs -ignore_gold_x gold gate miter\n"
             "hierarchy -top miter\n"
             # -enable_undef is required by -ignore_gold_x: without it the SAT model
             # is 2-valued, every golden 0 bit matches the X mask, and mismatches
             # where the golden output is 0 are silently ignored.
             # -set-def-inputs keeps the primary inputs defined (no X stimulus).
-            f"sat -prove-asserts -set-init-zero -enable_undef -set-def-inputs "
+            f"sat -prove-asserts {start} -enable_undef -set-def-inputs "
             f"{self._reset_options()}"
-            f"-seq {self.bmc_depth} -show-inputs -show-outputs miter\n"
+            f"-seq {depth or self.bmc_depth} -show-inputs -show-outputs miter\n"
         )
 
     def _reset_options(self) -> str:
@@ -171,26 +239,38 @@ class LECEngine:
     def _native_check(
         self, golden_rtl: NetlistLike, revised_rtl: NetlistLike, top_module: str
     ) -> LECResult:
-        try:
-            prove_log = self.runner.run_script(
-                self._prove_script(golden_rtl, revised_rtl, top_module)
-            )
-        except (RuntimeError, ValueError) as exc:  # Yosys failure or bad design source
-            return self._failure("LEC setup failed", exc)
+        with tempfile.TemporaryDirectory(prefix="openlec_lec_") as tmp:
+            workdir = Path(tmp)
+            try:
+                prove_log = self.runner.run_script(
+                    self._prove_script(golden_rtl, revised_rtl, top_module, workdir)
+                )
+            except (RuntimeError, ValueError) as exc:  # Yosys failure or bad design source
+                return self._failure("LEC setup failed", exc)
 
-        total, unproven = self._parse_status(prove_log)
-        if total is None or unproven is None:
-            return LECResult(
-                verdict=LECVerdict.ABORT,
-                message="Could not read the equiv_status summary from the Yosys log.",
-                yosys_log=prove_log,
-            )
-        if total == 0:
-            return LECResult(
-                verdict=LECVerdict.INCONCLUSIVE,
-                message="No compare points: no matching outputs/registers to compare.",
-                yosys_log=prove_log,
-            )
+            total, unproven = self._parse_status(prove_log)
+            points = unproven_points(prove_log)
+            if total is None or unproven is None or points is None:
+                return LECResult(
+                    verdict=LECVerdict.ABORT,
+                    message="Could not read the equiv_status summary from the Yosys log.",
+                    yosys_log=prove_log,
+                )
+            if total == 0:
+                return LECResult(
+                    verdict=LECVerdict.INCONCLUSIVE,
+                    message="No compare points: no matching outputs/registers to compare.",
+                    yosys_log=prove_log,
+                )
+            if unproven:
+                steps = ProofSteps(self.runner, workdir, total, self.part_timeout_seconds,
+                                   self.jobs)
+                points = steps.run(points)
+                unproven = len(points)
+                prove_log += steps.log
+
+        signals = signal_ranges(points.values())
+        unmatched = unmatched_registers(prove_log) if unproven else []
         if unproven == 0 and self.reset is None:
             return LECResult(
                 verdict=LECVerdict.EQUIVALENT,
@@ -202,9 +282,7 @@ class LECEngine:
         # Points are unproven, or a reset was given and the base case still needs
         # checking: look for a concrete counterexample.
         try:
-            bmc_log = self.runner.run_script(
-                self._refute_script(golden_rtl, revised_rtl, top_module)
-            )
+            bmc_log, depth = self._refute(golden_rtl, revised_rtl, top_module)
         except RuntimeError as exc:
             if self.reset is not None and f"in_{self.reset.signal}" in str(exc):
                 prefix = f"Reset port '{self.reset.signal}' not found on top module '{top_module}'"
@@ -214,9 +292,10 @@ class LECEngine:
                     "counterexample search failed"
                 )
             result = self._failure(prefix, exc)
-            return result.model_copy(
-                update={"compare_points": total, "abort_points": max(unproven, 1)}
-            )
+            return result.model_copy(update={
+                "compare_points": total, "abort_points": max(unproven, 1),
+                "unproven_signals": signals, "unmatched_registers": unmatched,
+            })
 
         log = prove_log + bmc_log
         if _CEX_FOUND in bmc_log:
@@ -230,11 +309,15 @@ class LECEngine:
                 verdict=LECVerdict.NONEQUIVALENT,
                 message=(
                     f"Designs are NOT equivalent: counterexample found within "
-                    f"{self.bmc_depth} cycles {self._start_description()} ({detail})."
+                    f"{depth} cycles {self._start_description()} ({detail})."
+                    + ("" if self.reset else " If the design cannot start from all zeros, "
+                       "give its reset (--reset) and check again.")
                 ),
                 compare_points=total,
                 nonequivalent_points=unproven,
                 counterexample=self._extract_counterexample(bmc_log),
+                unproven_signals=signals,
+                unmatched_registers=unmatched,
                 yosys_log=log,
             )
         if unproven == 0:  # induction step proven + base case checked from reset
@@ -242,7 +325,7 @@ class LECEngine:
                 verdict=LECVerdict.EQUIVALENT,
                 message=(
                     f"Designs are equivalent: all {total} compare points proven by SAT, "
-                    f"no difference within {self.bmc_depth} cycles after reset."
+                    f"no difference within {depth} cycles after reset."
                 ),
                 compare_points=total,
                 yosys_log=log,
@@ -251,12 +334,36 @@ class LECEngine:
             verdict=LECVerdict.ABORT,
             message=(
                 f"Inconclusive: {unproven} of {total} compare points unproven and no "
-                f"counterexample within {self.bmc_depth} cycles {self._start_description()}."
+                f"counterexample within {depth} cycles {self._start_description()}."
             ),
             compare_points=total,
             abort_points=unproven,
+            unproven_signals=signals,
+            unmatched_registers=unmatched,
             yosys_log=log,
         )
+
+    def _refute(self, golden: NetlistLike, revised: NetlistLike, top: str) -> tuple[str, int]:
+        """Search for a counterexample; returns the log and the depth searched.
+
+        A short search runs first: it finds most bugs quickly, and its result
+        still counts when the full depth does not finish within the limit.
+        """
+        def search(depth: int) -> str:
+            logger.info("LEC: searching for a counterexample (%d cycles)", depth)
+            script = self._refute_script(golden, revised, top, depth)
+            return self.runner.run_script(script, self.part_timeout_seconds)
+
+        if self.bmc_depth <= SHORT_BMC_DEPTH:
+            return search(self.bmc_depth), self.bmc_depth
+        log = search(SHORT_BMC_DEPTH)
+        if _CEX_FOUND in log:
+            return log, SHORT_BMC_DEPTH
+        try:
+            return log + search(self.bmc_depth), self.bmc_depth
+        except YosysTimeout:
+            logger.info("LEC: the %d-cycle search did not finish in time", self.bmc_depth)
+            return log, SHORT_BMC_DEPTH
 
     # ------------------------------------------------------------------ parsing
     @staticmethod
@@ -284,7 +391,10 @@ class LECEngine:
             # The table is indented and ends at the first blank/unindented line.
             if not line.strip() or not line.startswith(" ") or len(lines) >= 200:
                 break
-            lines.append(line.rstrip())
+            # Start values: always the same (see _start_description), one row per
+            # register bit, so they would push the interesting cycles out.
+            if not line.lstrip().startswith("init "):
+                lines.append(line.rstrip())
         return "\n".join(lines)
 
     @staticmethod
@@ -310,4 +420,5 @@ def make_lec_engine(ctx: VerificationContext, runner: YosysRunner) -> LECEngine:
     return LECEngine(
         runner, bmc_depth=ctx.bmc_depth, reset=ctx.reset_spec(),
         backend=ctx.lec_backend, eqy=eqy,
+        part_timeout_seconds=ctx.part_timeout_seconds, jobs=ctx.jobs,
     )

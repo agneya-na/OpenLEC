@@ -10,7 +10,8 @@ import shutil
 import pytest
 
 from openlec.engine.lec_engine import LECEngine
-from openlec.engine.yosys_runner import YosysError
+from openlec.engine.proof_steps import unmatched_registers
+from openlec.engine.yosys_runner import YosysError, YosysRunner, YosysTimeout
 from openlec.models.lec_result import LECVerdict, ResetSpec
 
 requires_yosys = pytest.mark.skipif(
@@ -36,6 +37,7 @@ Executing SAT pass (solving SAT problems in the circuit).
   Proof for induction step failed. Extending to next time step.
   Proof for induction step holds. Entire workset of 4 cells proven!
 Presumably equivalent wires: out_gold (\\out_gold), out_gate (\\out_gate) -> out
+13. Executing EQUIV_STATUS pass.
 Found 4 $equiv cells in equiv:
   Of those cells 4 are proven and 0 are unproven.
   Equivalence successfully proven!
@@ -51,7 +53,10 @@ Found 1 $equiv cells in equiv:
 Found a total of 1 unproven $equiv cells.
 """
 
-NO_POINTS_LOG = "Found 0 $equiv cells in equiv:\n"
+# Setup, merging, whole-design induction and the X-aware check leave the point open.
+STILL_UNPROVEN = (UNPROVEN_LOG,) * 4
+
+NO_POINTS_LOG = "17. Executing EQUIV_STATUS pass.\nFound 0 $equiv cells in equiv:\n"
 
 BMC_FAIL_LOG = """\
 Solving problem with 163 variables and 419 clauses..
@@ -75,7 +80,7 @@ class _ScriptedRunner:
         self.outputs = list(outputs)
         self.scripts: list[str] = []
 
-    def run_script(self, script):
+    def run_script(self, script, limit_seconds=None):
         self.scripts.append(script)
         out = self.outputs.pop(0)
         if isinstance(out, Exception):
@@ -85,7 +90,7 @@ class _ScriptedRunner:
 
 def _check(*outputs, golden="g.v", revised="r.v", reset=None):
     runner = _ScriptedRunner(*outputs)
-    result = LECEngine(runner, reset=reset).run_equivalence_check(golden, revised, "top")
+    result = LECEngine(runner, bmc_depth=3, reset=reset).run_equivalence_check(golden, revised, "top")
     return result, runner
 
 
@@ -104,20 +109,21 @@ class TestVerdicts:
         assert result.compare_points == 4
 
     def test_counterexample_is_nonequivalent(self):
-        result, runner = _check(UNPROVEN_LOG, BMC_FAIL_LOG)
+        result, runner = _check(*STILL_UNPROVEN, BMC_FAIL_LOG)
 
         assert result.verdict is LECVerdict.NONEQUIVALENT
         assert result.nonequivalent_points == 1
         assert "\\trigger" in result.counterexample
         assert "End of script" not in result.counterexample
-        assert "miter" in runner.scripts[1]
+        assert "miter" in runner.scripts[-1]
 
     def test_unproven_without_counterexample_is_abort(self):
-        result, _ = _check(UNPROVEN_LOG, BMC_PASS_LOG)
+        result, _ = _check(*STILL_UNPROVEN, BMC_PASS_LOG)
 
         assert result.verdict is LECVerdict.ABORT
         assert result.abort_points == 1
         assert "Inconclusive" in result.message
+        assert result.unproven_signals == ["b"]
 
     def test_no_compare_points_is_inconclusive(self):
         result, _ = _check(NO_POINTS_LOG)
@@ -126,6 +132,12 @@ class TestVerdicts:
 
     def test_missing_status_summary_is_abort(self):
         result, _ = _check("no equiv_status output here\n")
+
+        assert result.verdict is LECVerdict.ABORT
+
+    def test_unreadable_unproven_list_is_never_a_pass(self):
+        # The count says one point is open, but the line naming it is not understood.
+        result, _ = _check(UNPROVEN_LOG.replace("Unproven $equiv", "Open point"))
 
         assert result.verdict is LECVerdict.ABORT
 
@@ -139,7 +151,7 @@ class TestVerdicts:
         assert result.yosys_log == "full yosys log"
 
     def test_counterexample_search_error_is_abort(self):
-        result, _ = _check(UNPROVEN_LOG, YosysError("Yosys timed out after 5s."))
+        result, _ = _check(*STILL_UNPROVEN, YosysTimeout("Yosys timed out after 5s."))
 
         assert result.verdict is LECVerdict.ABORT
         assert result.abort_points == 1
@@ -167,6 +179,32 @@ def test_refute_script_asserts_reset_in_first_cycle():
     assert "-set-at 1 in_rst 1 -prove-skip 1" in high
     assert "-set-at 1 in_rst_n 0 -prove-skip 1" in low
     assert "-set-at" not in LECEngine()._refute_script("g.v", "r.v", "top")
+
+
+def test_refute_script_start_state():
+    # Unset registers are unknown after a reset; without one, all registers are 0.
+    assert "-set-init-zero" in LECEngine()._refute_script("g.v", "r.v", "top")
+    assert "-set-init-undef" in LECEngine(reset=ResetSpec("rst"))._refute_script(
+        "g.v", "r.v", "top"
+    )
+
+
+def test_full_depth_timeout_keeps_the_short_search():
+    runner = _ScriptedRunner(*STILL_UNPROVEN, BMC_PASS_LOG, YosysTimeout("too slow"))
+
+    result = LECEngine(runner).run_equivalence_check("g.v", "r.v", "top")
+
+    assert result.verdict is LECVerdict.ABORT
+    assert "within 3 cycles" in result.message
+
+
+def test_counterexample_leaves_out_start_values():
+    log = BMC_FAIL_LOG.replace("     1 \\in_a", "  init \\gold.q  0  0  0\n     1 \\in_a")
+
+    result, _ = _check(*STILL_UNPROVEN, log)
+
+    assert "init" not in result.counterexample
+    assert "\\in_a" in result.counterexample
 
 
 def test_reset_spec_and_depth_are_validated():
@@ -365,3 +403,102 @@ def test_lec_path_with_spaces(tmp_path):
     result = LECEngine().run_equivalence_check(rtl, rtl, "top")
 
     assert result.verdict is LECVerdict.EQUIVALENT
+
+
+MAC = """\
+module top(input clk, input rst, input en, input [7:0] a, b, output reg [15:0] acc);
+    always @(posedge clk or posedge rst)
+        if (rst)     acc <= 16'd0;
+        else if (en) acc <= acc + a * b;
+endmodule
+"""
+
+
+def _synth(tmp_path, rtl, name, options=""):
+    out = tmp_path / name
+    YosysRunner().run_script(
+        f'read_verilog "{rtl}"\nsynth {options} -top top\nwrite_verilog -noattr "{out}"\n'
+    )
+    return str(out)
+
+
+@requires_yosys
+def test_lec_multiplier_netlist_is_proven_quickly(tmp_path):
+    golden = _write(tmp_path, "g.v", MAC)
+    good = _synth(tmp_path, golden, "good.v")
+    engine = LECEngine(YosysRunner(timeout_seconds=60), bmc_depth=2)
+
+    assert engine.run_equivalence_check(golden, good, "top").verdict is LECVerdict.EQUIVALENT
+
+
+@requires_yosys
+def test_lec_multiplier_against_itself_is_proven_quickly(tmp_path):
+    golden = _write(tmp_path, "g.v", MAC)
+    copy = _write(tmp_path, "copy.v", MAC.replace("acc + a * b", "a * b + acc"))
+    engine = LECEngine(YosysRunner(timeout_seconds=60), bmc_depth=2)
+
+    for revised in (golden, copy):
+        result = engine.run_equivalence_check(golden, revised, "top")
+        assert result.verdict is LECVerdict.EQUIVALENT
+
+
+@requires_yosys
+def test_lec_multiplier_bug_is_found(tmp_path):
+    golden = _write(tmp_path, "g.v", MAC)
+    wrong = _write(tmp_path, "w.v", MAC.replace("a * b", "a * b + (a == 8'd77)"))
+    netlist = _synth(tmp_path, wrong, "wrong_syn.v")
+    engine = LECEngine(YosysRunner(timeout_seconds=60), reset=ResetSpec("rst"))
+
+    result = engine.run_equivalence_check(golden, netlist, "top")
+
+    assert result.verdict is LECVerdict.NONEQUIVALENT
+    assert any(name.startswith("acc[") for name in result.unproven_signals)
+
+
+@requires_yosys
+def test_lec_register_never_loaded_is_not_a_false_alarm(tmp_path):
+    golden = _write(tmp_path, "g.v", """\
+module top(input clk, input rst, input d, output reg q, output reg unused);
+    always @(posedge clk) begin
+        if (rst) q <= 1'b0; else q <= d;
+        if (!rst && 1'b0) unused <= d;
+    end
+endmodule
+""")
+    revised = _write(tmp_path, "r.v", """\
+module top(input clk, input rst, input d, output reg q, output unused);
+    always @(posedge clk) if (rst) q <= 1'b0; else q <= d;
+    assign unused = 1'bx;
+endmodule
+""")
+
+    result = LECEngine(reset=ResetSpec("rst")).run_equivalence_check(golden, revised, "top")
+
+    assert result.verdict is not LECVerdict.NONEQUIVALENT, result.message
+
+
+FSM = """\
+module top(input clk, input rst, input go, output busy);
+    reg [1:0] state;
+    always @(posedge clk)
+        if (rst) state <= 2'd0;
+        else case (state)
+            2'd0: if (go) state <= 2'd1;
+            2'd1: state <= 2'd2;
+            2'd2: state <= 2'd3;
+            default: state <= 2'd0;
+        endcase
+    assign busy = state != 2'd0;
+endmodule
+"""
+
+
+@requires_yosys
+def test_lec_names_a_register_without_a_match(tmp_path):
+    golden = _write(tmp_path, "g.v", FSM)
+    renamed = _write(tmp_path, "r.v", FSM.replace("state", "st"))
+    runner = YosysRunner()
+
+    log = LECEngine(runner)._native_check(golden, renamed, "top").yosys_log
+
+    assert unmatched_registers(log) == ["state"]
