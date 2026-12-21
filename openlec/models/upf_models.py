@@ -41,6 +41,11 @@ class IsolationStrategy(BaseModel):
     isolation_signal: str | None = None
     isolation_sense: IsolationSense = IsolationSense.HIGH
     location: str = "parent"  # 'parent' or 'self'
+    elements: list[str] = Field(default_factory=list)  # empty = every port of the domain
+    excluded: list[str] = Field(default_factory=list)
+    no_isolation: bool = False
+    # Options that change which ports are isolated but are not modelled.
+    unchecked_options: list[str] = Field(default_factory=list)
 
 class RetentionStrategy(BaseModel):
     name: str
@@ -49,6 +54,7 @@ class RetentionStrategy(BaseModel):
     retention_ground_net: str | None = None
     save_signal: str | None = None
     restore_signal: str | None = None
+    unchecked_options: list[str] = Field(default_factory=list)
 
 class UPFIntent(BaseModel):
     """Master UPF Intent Object"""

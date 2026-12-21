@@ -1,0 +1,23 @@
+# power_gated: an always-on top level and one block that can be switched off
+set_design_top power_gated
+
+create_power_domain PD_TOP  -include_scope
+create_power_domain PD_CORE -elements {u_core}
+
+create_supply_net VDD
+create_supply_net VDD_CORE -domain PD_CORE
+create_supply_net VSS
+
+set_isolation iso_core \
+    -domain PD_CORE \
+    -applies_to outputs \
+    -clamp_value 0 \
+    -isolation_signal iso_en \
+    -isolation_sense high \
+    -location parent
+
+set_retention ret_core \
+    -domain PD_CORE \
+    -retention_power_net VDD \
+    -save_signal save_en \
+    -restore_signal restore_en

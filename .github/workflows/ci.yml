@@ -109,6 +109,17 @@ jobs:
           cat lec_bug.txt
           test "$status" -eq 1
           grep -q "LEC    : Nonequivalent" lec_bug.txt
+      - name: CLI smoke test (UPF against the netlist)
+        run: |
+          args="--top power_gated --upf examples/upf/power_gated.upf --reset rst"
+          sed "s/core_wrap & ~iso_en/core_wrap/" examples/designs/power_gated.v > leaky.v
+          for f in examples/designs/power_gated.v leaky.v; do
+            yosys -q -p "read_verilog $f; synth -top power_gated; write_verilog -noattr $(basename $f .v)_syn.v"
+          done
+          openlec examples/designs/power_gated.v --revised power_gated_syn.v $args
+          if openlec leaky.v --revised leaky_syn.v $args; then
+            echo "missing isolation was not caught"; exit 1
+          fi
       - name: CLI smoke test (multi-file SystemVerilog via a file list)
         run: |
           openlec -F examples/designs/sv/accum_top.f --top accum_top --iterations 1
