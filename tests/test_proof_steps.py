@@ -91,6 +91,8 @@ def test_steps_stop_when_everything_is_proven(tmp_path):
 
 def test_results_of_different_steps_are_combined(tmp_path):
     def answer(script):
+        if "abc " in script:
+            return _status(A0, A1, B)
         return _status(A0) if "-undef" in script else _status(A1, B)
 
     # Induction leaves a[1] and b; the X-aware check proves both of them.
@@ -108,7 +110,8 @@ def test_a_step_that_times_out_proves_nothing_and_parts_run(tmp_path):
     left = ProofSteps(runner, tmp_path, 9, part_timeout_seconds=1, jobs=2).run(POINTS)
 
     assert left == {"EQ_1": "a[0]", "EQ_2": "a[1]"}
-    assert len(runner.scripts) == 4  # whole, X-aware, one part per signal
+    assert len(runner.scripts) == 5  # merge, whole, X-aware, one part per signal
+    assert all("paired.il" in s for s in runner.scripts)  # there is no merged design
 
 
 def test_a_step_without_a_summary_proves_nothing(tmp_path):
@@ -125,7 +128,7 @@ def test_overall_timeout_skips_the_remaining_parts(tmp_path):
     left = ProofSteps(runner, tmp_path, 9, jobs=1).run(POINTS)
 
     assert left == POINTS
-    assert len(runner.scripts) == 3  # whole, X-aware, first part
+    assert len(runner.scripts) == 4  # merge, whole, X-aware, first part
 
 
 def test_cancel_is_not_swallowed(tmp_path):

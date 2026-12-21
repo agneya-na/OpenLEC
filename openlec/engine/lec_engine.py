@@ -4,13 +4,14 @@ The check runs in two phases (Conformal analogue in brackets):
 
 1. Prove   [READ DESIGN / ANALYZE SETUP / COMPARE]
    Each design is read into its own Yosys design (``design -stash``), so
-   designs that share submodule names never collide, then flattened and
-   lowered to gates. ``equiv_make`` pairs signals by name; every pair is a
-   compare point and also cuts the logic, so each proof only spans the logic
-   between compare points. ABC then merges logic that is equal on both sides,
-   which settles most points at once. The rest go through ``proof_steps``:
-   induction over the whole design, an X-aware check, and, when the design is
-   too big for that, separate time-limited proofs per signal.
+   designs that share submodule names never collide, then flattened.
+   ``equiv_make`` pairs signals by name; every pair is a compare point and also
+   cuts the logic, so each proof only spans the logic between compare points.
+   Cells that are the same on both sides are merged, and the rest is lowered to
+   simple gates. Open points go through ``proof_steps``: ABC merges logic that
+   is equal on both sides, which settles most of them; then induction over the
+   whole design, an X-aware check, and, when the design is too big for that,
+   separate proofs per signal. Each step has a time limit.
 2. Refute  [ANALYZE ABORT]
    Only when compare points stay unproven: a miter of the two designs is
    bounded-model-checked from an all-zero initial state. A model is a real
@@ -44,7 +45,6 @@ from openlec.engine.eqy_engine import EqyEngine
 from openlec.engine.proof_steps import (
     DEFAULT_PART_TIMEOUT_SECONDS,
     END_MARK,
-    MERGED,
     PAIRED,
     REGISTERS_MARK,
     WIRES_MARK,
@@ -74,19 +74,8 @@ _LIST_REGISTERS = (
     "select -list t:$*dff* t:$_*DFF* %u %co1:+[Q] w:* %i\n"
     f"log {END_MARK}\n"
 )
-# Both sides become AND/OR/XOR/MUX gates and plain flip-flops (no enable or
-# reset pins, which the Yosys SAT passes do not model).
-_LOWER = (
-    "opt_expr\n"
-    "opt_clean\n"
-    "opt -nodffe -nosdff\n"
-    "dffunmap\n"
-    "alumacc\n"
-    "opt -nodffe -nosdff\n"
-    "techmap\n"
-    "opt -fast -nodffe -nosdff\n"
-    "dffunmap\n"
-)
+# Plain flip-flops: the Yosys SAT passes do not model enable and reset pins.
+_PLAIN_REGISTERS = "opt_expr\nopt_clean\nopt -nodffe -nosdff\ndffunmap\n"
 
 
 class LECEngine:
@@ -125,12 +114,11 @@ class LECEngine:
     # ------------------------------------------------------------------ scripts
     @staticmethod
     def _load_pair_script(
-        golden: NetlistLike, revised: NetlistLike, top: str, lower: bool = False
+        golden: NetlistLike, revised: NetlistLike, top: str, for_proof: bool = False
     ) -> str:
         """READ DESIGN + ANALYZE SETUP: load each side in isolation as `gold` / `gate`.
 
-        ``lower`` also maps both sides to the same simple gates, so that equal
-        logic looks alike whatever form it was written in.
+        ``for_proof`` also lists the golden registers and simplifies the flip-flops.
         """
 
         def prepare(design: NetlistLike, stash: str) -> str:
@@ -140,9 +128,9 @@ class LECEngine:
                 "proc\n"
                 "flatten\n"
                 "memory\n"
-                + (_LIST_REGISTERS if lower and stash == "gold" else "")
+                + (_LIST_REGISTERS if for_proof and stash == "gold" else "")
                 + "async2sync\n"
-                + (_LOWER if lower else "")
+                + (_PLAIN_REGISTERS if for_proof else "")
                 + "opt_clean\n"
                 f"design -stash {stash}\n"
             )
@@ -157,22 +145,26 @@ class LECEngine:
     def _prove_script(
         self, golden: NetlistLike, revised: NetlistLike, top: str, workdir: Path
     ) -> str:
-        """Pair up compare points, merge equal logic, and save both stages to disk."""
-        return self._load_pair_script(golden, revised, top, lower=True) + (
+        """Pair up compare points, lower the logic to gates, and save the result."""
+        return self._load_pair_script(golden, revised, top, for_proof=True) + (
             "equiv_make gold gate equiv\n"
             "hierarchy -top equiv\n"
             "opt_clean\n"
+            # Before lowering, which can order equal operators differently per side.
+            "opt_merge -share_all\n"
+            "opt_clean\n"
+            "alumacc\n"
+            "techmap\n"
+            "opt_expr\n"
+            "opt_merge -share_all\n"
+            "opt_clean\n"
+            "dffunmap\n"
             # Short, stable names, so that later steps can select single points.
             "rename -enumerate -pattern EQ_% t:$equiv\n"
             f"write_rtlil {quote_path(workdir / PAIRED)}\n"
             f"log {WIRES_MARK}\n"
             "select -list equiv/w:*\n"
             f"log {END_MARK}\n"
-            "abc -g AND,XOR,MUX\n"
-            "opt_clean\n"
-            "opt_merge -share_all\n"
-            "opt_clean\n"
-            f"write_rtlil {quote_path(workdir / MERGED)}\n"
             "equiv_status\n"
         )
 

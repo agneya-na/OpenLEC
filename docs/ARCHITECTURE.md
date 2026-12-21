@@ -57,14 +57,15 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
 2. `PowerIntentAgent` runs structural UPF checks; a failed isolation check
    **halts** the pipeline (an un-isolated switched domain is a hard error).
 3. `EquivalenceAgent` runs `LECEngine` (Conformal: `COMPARE` / `ANALYZE ABORT`).
-   Each design is loaded into its own Yosys design (`design -stash`), flattened
-   and lowered to simple gates; `equiv_make` then pairs signals by name. Each
-   pair is a compare point and also cuts the logic. ABC merges logic that is
-   equal on both sides, which settles most points. `engine/proof_steps.py` works
-   on the rest from files saved at that stage: induction over the whole design,
-   an X-aware check, and, if the induction ran out of time, one proof per signal
-   (several at a time). Each step has its own limit (`--part-timeout`), and a
-   step that fails or cannot be read never counts as a proof.
+   Each design is loaded into its own Yosys design (`design -stash`) and
+   flattened; `equiv_make` then pairs signals by name. Each pair is a compare
+   point and also cuts the logic. Cells that are the same on both sides are
+   merged and the rest is lowered to simple gates. `engine/proof_steps.py` then
+   works on the open points: ABC merges equal logic, which settles most of
+   them; next come induction over the whole design, an X-aware check, and, if
+   the induction ran out of time, one proof per signal (several at a time).
+   Each step has its own limit (`--part-timeout`), and a step that fails or
+   cannot be read never counts as a proof.
    If points stay unproven, a miter of the two designs is bounded-model-checked
    (`sat -seq N -enable_undef`, 3 cycles first, then the full depth) to look for
    a concrete counterexample, from an all-zero state. With `--reset`, that check

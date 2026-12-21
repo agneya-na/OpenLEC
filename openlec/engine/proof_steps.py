@@ -1,13 +1,13 @@
-"""Proof steps for compare points that are still open after equal logic is merged.
+"""Proof steps for the compare points that are open after setup.
 
 ``LECEngine`` pairs the two designs into one module of ``$equiv`` cells (the
-compare points) and saves it twice: ``PAIRED`` as built, and ``MERGED`` after
-ABC has merged logic that is equal on both sides. The steps here read those
-files, so a step that runs out of time loses only its own work:
+compare points), lowered to gates, and saves it as ``PAIRED``. The steps here
+work on saved files, so a step that runs out of time loses only its own work:
 
-1. induction over the whole merged design,
-2. a check of the paired design that treats golden X as don't-care,
-3. if step 1 ran out of time: one small proof per signal, several at a time.
+1. ABC merges logic that is equal on both sides (saved as ``MERGED``),
+2. induction over the whole merged design,
+3. a check of the paired design that treats golden X as don't-care,
+4. if step 2 ran out of time: one small proof per signal, several at a time.
 
 Every ``$equiv`` output drives both designs, so a point left out of a proof is a
 free input there. That can only make a proof fail, never succeed wrongly.
@@ -30,6 +30,15 @@ MAX_PART_POINTS = 32
 
 PAIRED = "paired.il"
 MERGED = "merged.il"
+
+# ABC's default script has an exact proof step that can run for hours on
+# multipliers. These commands give up on hard logic instead.
+_MERGE = (
+    "abc -g AND,XOR,MUX -script +strash;ifraig;scorr;map\n"
+    "opt_clean\n"
+    "opt_merge -share_all\n"
+    "opt_clean\n"
+)
 
 REGISTERS_MARK = "OPENLEC-GOLDEN-REGISTERS"
 WIRES_MARK = "OPENLEC-WIRES"
@@ -126,13 +135,19 @@ class ProofSteps:
     def run(self, points: Points) -> Points:
         """Try to prove the points; returns those that are still open."""
         self._progress(points)
-        whole = self._step(points, MERGED, "equiv_simple\nequiv_induct\n", "whole design")
-        left = points if whole is None else whole
+        save = f"write_rtlil {quote_path(self.workdir / MERGED)}\n"
+        merged = self._step(points, PAIRED, _MERGE + save, "merging equal logic")
+        design = PAIRED if merged is None else MERGED
+        left = points if merged is None else merged
+        if not left:
+            return left
+        whole = self._step(left, design, "equiv_simple\nequiv_induct\n", "whole design")
+        left = left if whole is None else whole
         if left:
             aware = self._step(left, PAIRED, "equiv_simple -undef -short -seq 3\n", "X-aware check")
             left = left if aware is None else aware
         if left and whole is None:
-            left = self._run_parts(left)
+            left = self._run_parts(left, design)
         return left
 
     def _progress(self, points: Points) -> None:
@@ -159,10 +174,10 @@ class ProofSteps:
         return left
 
     # ------------------------------------------------------------ parts
-    def _part_script(self, part: Points) -> str:
+    def _part_script(self, part: Points, design: str) -> str:
         cells = " ".join(f"equiv/c:{name}" for name in part)
         return (
-            f"read_rtlil {quote_path(self.workdir / MERGED)}\n"
+            f"read_rtlil {quote_path(self.workdir / design)}\n"
             f"select -set part {cells}\n"
             # The part's points plus the logic that feeds them, up to the next points.
             "select @part @part %ci1 %ci*:-$equiv\n"
@@ -171,7 +186,7 @@ class ProofSteps:
             "equiv_status\n"
         )
 
-    def _run_parts(self, points: Points) -> Points:
+    def _run_parts(self, points: Points, design: str) -> Points:
         parts = split_parts(points)
         limit = self.part_timeout_seconds
         total_limit = self.runner.timeout_seconds
@@ -184,7 +199,7 @@ class ProofSteps:
                 return part, "not checked, time ran out", ""
             start = time.monotonic()
             try:
-                log = self.runner.run_script(self._part_script(part), limit)
+                log = self.runner.run_script(self._part_script(part, design), limit)
             except YosysCancelled:
                 raise
             except YosysError as exc:

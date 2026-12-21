@@ -53,8 +53,8 @@ Found 1 $equiv cells in equiv:
 Found a total of 1 unproven $equiv cells.
 """
 
-# Setup, whole-design induction and the X-aware check all leave the point open.
-STILL_UNPROVEN = (UNPROVEN_LOG, UNPROVEN_LOG, UNPROVEN_LOG)
+# Setup, merging, whole-design induction and the X-aware check leave the point open.
+STILL_UNPROVEN = (UNPROVEN_LOG,) * 4
 
 NO_POINTS_LOG = "17. Executing EQUIV_STATUS pass.\nFound 0 $equiv cells in equiv:\n"
 
@@ -429,6 +429,17 @@ def test_lec_multiplier_netlist_is_proven_quickly(tmp_path):
     engine = LECEngine(YosysRunner(timeout_seconds=60), bmc_depth=2)
 
     assert engine.run_equivalence_check(golden, good, "top").verdict is LECVerdict.EQUIVALENT
+
+
+@requires_yosys
+def test_lec_multiplier_against_itself_is_proven_quickly(tmp_path):
+    golden = _write(tmp_path, "g.v", MAC)
+    copy = _write(tmp_path, "copy.v", MAC.replace("acc + a * b", "a * b + acc"))
+    engine = LECEngine(YosysRunner(timeout_seconds=60), bmc_depth=2)
+
+    for revised in (golden, copy):
+        result = engine.run_equivalence_check(golden, revised, "top")
+        assert result.verdict is LECVerdict.EQUIVALENT
 
 
 @requires_yosys
