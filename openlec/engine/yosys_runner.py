@@ -93,7 +93,7 @@ class YosysRunner:
             log = stdout + stderr
             errors = [ln.strip() for ln in log.splitlines() if "ERROR:" in ln]
             detail = "; ".join(errors) or stderr.strip() or f"exit code {returncode}"
-            logger.error("Yosys execution failed: %s", detail)
+            logger.debug("Yosys execution failed: %s", detail)  # callers report it
             raise YosysError(f"Yosys execution failed: {detail}", log=log)
         return stdout
 

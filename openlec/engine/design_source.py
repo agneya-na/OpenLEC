@@ -31,6 +31,7 @@ from typing import Literal
 
 from openlec.engine.yosys_runner import quote_path
 
+FRONTENDS = ("auto", "yosys", "slang")  # see engine/frontend.py
 SV_SUFFIXES = frozenset({".sv", ".svh"})
 
 _DEFINE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -61,24 +62,42 @@ def parse_define(text: str) -> tuple[str, str | None]:
     return name, parsed
 
 
-def _include_arg(directory: Path) -> str:
-    """Yosys keeps quotes as part of an -I value, so the path must have no spaces."""
-    text = directory.as_posix()
+def _bare_path(path: Path, kind: str, command: str) -> str:
+    """A path for a Yosys argument that cannot be quoted, so it must have no spaces."""
+    text = path.as_posix()
     if '"' in text:
-        raise DesignSourceError(f"Unsupported character '\"' in include directory: {text}")
+        raise DesignSourceError(f"Unsupported character '\"' in {kind}: {text}")
     if not re.search(r"\s", text):
-        return f"-I{text}"
+        return text
     try:
-        rel = Path(os.path.relpath(directory)).as_posix()  # Yosys runs in our cwd
+        rel = Path(os.path.relpath(path)).as_posix()  # Yosys runs in our cwd
     except ValueError:  # different drive on Windows
         rel = text
     if not re.search(r"\s", rel):
-        return f"-I{rel}"
+        return rel
     raise DesignSourceError(
-        f"Include directory '{text}' contains a space, which Yosys's -I option "
-        "cannot accept. Use a directory path without spaces (or run OpenLEC from "
+        f"{kind[:1].upper() + kind[1:]} '{text}' contains a space, which Yosys's {command} "
+        "cannot accept. Use a path without spaces (or run OpenLEC from "
         "a folder so that the relative path has none)."
     )
+
+
+def _include_arg(directory: Path) -> str:
+    """Yosys keeps quotes as part of an -I value."""
+    return "-I" + _bare_path(directory, "include directory", "-I option")
+
+
+def _slang_file(path: Path) -> str:
+    """read_slang keeps quotes as part of a file name."""
+    return _bare_path(path, "file", "read_slang")
+
+
+@dataclass(frozen=True)
+class SlangReader:
+    """Read a design with slang (Yosys `read_slang`), a full SystemVerilog front end."""
+
+    top: str  # slang elaborates while reading, so it needs the top module
+    load_plugin: bool = False  # slang is a plugin of this Yosys, not built in
 
 
 @dataclass(frozen=True)
@@ -90,6 +109,7 @@ class DesignSource:
     defines: tuple[tuple[str, str | None], ...] = ()
     sv: bool = False  # parse every file as SystemVerilog (.sv/.svh always are)
     liberty: tuple[Path, ...] = ()  # standard-cell libraries the netlist instantiates
+    slang: SlangReader | None = None  # None = Yosys's built-in read_verilog
 
     @classmethod
     def from_paths(
@@ -111,6 +131,9 @@ class DesignSource:
 
     def is_sv(self, path: Path) -> bool:
         return self.sv or path.suffix.lower() in SV_SUFFIXES
+
+    def has_sv(self) -> bool:
+        return any(self.is_sv(f) for f in self.files)
 
     def missing(self) -> list[tuple[str, Path]]:
         """(kind, path) for every file or include directory that does not exist."""
@@ -138,10 +161,26 @@ class DesignSource:
         lines = ["design -reset-vlog"]
         flag = "-lib" if cells == "blackbox" else "-ignore_miss_func"
         lines += [f"read_liberty {flag} {quote_path(lib)}" for lib in self.liberty]
+        if self.slang is not None:
+            return "\n".join([*lines, *self._slang_lines(self.slang, options)]) + "\n"
         for path in self.files:
             flags = (["-sv"] if self.is_sv(path) else []) + options
             lines.append(" ".join(["read_verilog", *flags, quote_path(path)]))
         return "\n".join(lines) + "\n"
+
+    def _slang_lines(self, slang: SlangReader, options: list[str]) -> list[str]:
+        """All files in one command: slang compiles and elaborates them together."""
+        flags = [
+            "--threads 1",  # the WebAssembly build of Yosys has no threads
+            "--single-unit",  # macros carry over between files, as with read_verilog
+            "--ignore-assertions", "--ignore-timing",
+        ]
+        if self.liberty:
+            flags.append("--extern-modules")  # cells that read_liberty defined
+        command = " ".join([
+            "read_slang", *flags, "--top", slang.top, *options, *map(_slang_file, self.files),
+        ])
+        return ["plugin -i slang", command] if slang.load_plugin else [command]
 
     def cache_key(self) -> tuple[object, ...]:
         """Changes whenever an input file changes (used to cache Yosys stats)."""
@@ -157,6 +196,7 @@ class DesignSource:
             tuple(str(d) for d in self.include_dirs),
             self.defines,
             self.sv,
+            self.slang,
             tuple((str(f), mtime(f)) for f in self.liberty),
         )
 
@@ -172,7 +212,7 @@ NetlistLike = str | Path | DesignSource
 def is_plain(source: DesignSource) -> bool:
     """One file and no options: equivalent to passing that path directly."""
     return len(source.files) == 1 and not (
-        source.include_dirs or source.defines or source.sv or source.liberty
+        source.include_dirs or source.defines or source.sv or source.liberty or source.slang
     )
 
 

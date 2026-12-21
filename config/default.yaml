@@ -6,6 +6,7 @@ openlec:
   # jobs: 4                  # proof steps to run at the same time
   engine: auto              # auto | native | eqy
   # eqy_path: /opt/oss-cad-suite/bin/eqy
+  frontend: auto            # SystemVerilog reader: auto | yosys | slang
   bmc_depth: 10              # cycles the counterexample search explores
   # reset: rst               # top-level reset port for the bounded check
   # reset_active_low: false

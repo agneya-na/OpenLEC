@@ -22,6 +22,7 @@ class OpenLECConfig(BaseModel):
     top_module: str
     revised_file: str | None = None  # None = check the golden file against itself
     upf_file: str | None = None
+    frontend: str = "auto"
     iterations: int = 0
     delay_budget_ns: float = 10.0
     power_budget_uw: float = 1000.0
@@ -48,6 +49,7 @@ class OpenLECConfig(BaseModel):
             revised_file=Path(self.revised_file) if self.revised_file else None,
             top_module=self.top_module,
             upf_file=Path(self.upf_file) if self.upf_file else None,
+            frontend=self.frontend,
             iterations=self.iterations,
             delay_budget_ns=self.delay_budget_ns,
             power_budget_uw=self.power_budget_uw,

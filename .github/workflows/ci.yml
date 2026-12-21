@@ -49,7 +49,8 @@ jobs:
     env:
       # Fail instead of silently skipping the Yosys integration tests.
       OPENLEC_REQUIRE_YOSYS: "1"
-      # The OSS CAD Suite job has EQY; there its tests must run, not skip.
+      # The OSS CAD Suite job has EQY and slang; there their tests must run, not skip.
+      OPENLEC_REQUIRE_SLANG: ${{ matrix.yosys == 'latest' && '1' || '' }}
       OPENLEC_REQUIRE_EQY: ${{ matrix.yosys == 'latest' && '1' || '' }}
     steps:
       - uses: actions/checkout@v7

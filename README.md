@@ -286,8 +286,13 @@ CI builds a pinned version in the `OpenSTA timing` job.
 ### Multi-file and SystemVerilog designs
 
 SystemVerilog is read with Yosys's built-in `read_verilog -sv`, which covers only part of
-the language (for example, interfaces and classes are not supported). OpenLEC does not
-use a full SystemVerilog front end yet.
+the language (for example, it does not support interfaces). When it cannot read a design,
+OpenLEC uses [slang](https://github.com/povik/sv-elab), which covers nearly all
+synthesizable SystemVerilog, if your Yosys has it. The
+[OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) does; Ubuntu's
+`yosys` package does not. `--frontend slang` always uses slang, and `--frontend yosys`
+never does. A side without SystemVerilog files, such as a netlist, is always read with the
+built-in reader. slang cannot read file paths that contain a space.
 
 Each side can be several files, given directly or through simulator-style file lists:
 
@@ -307,6 +312,7 @@ openlec -F rtl/golden.f --revised-F syn/revised.f --top top
 | `--revised-f LIST` / `--revised-F LIST` | revised | Revised file list (same path rules) |
 | `-I DIR` | both | `` `include `` search directory |
 | `-D NAME[=VALUE]` | both | Macro definition; overrides the same macro from a file list |
+| `--frontend NAME` | both | SystemVerilog reader: `auto` (default), `yosys` or `slang` |
 | `--sv` | both | Read every file as SystemVerilog (`.sv`/`.svh` files always are) |
 
 File lists support one file per token, `//` and `#` comments, `+incdir+DIR`,

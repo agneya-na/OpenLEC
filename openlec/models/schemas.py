@@ -29,6 +29,8 @@ class VerificationContext:
     # replace rtl_file / revised_file as what is read into Yosys.
     golden_source: DesignSource | None = None
     revised_source: DesignSource | None = None
+    # SystemVerilog reader: "auto" (built-in, then slang if that fails), "yosys", "slang".
+    frontend: str = "auto"
     iterations: int = 3
     delay_budget_ns: float = 10.0
     power_budget_uw: float = 1000.0
