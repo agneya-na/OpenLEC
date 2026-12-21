@@ -82,6 +82,11 @@ jobs:
           yosys -q -p "read_verilog examples/designs/counter.v; synth -top counter; write_verilog -noattr counter_syn.v"
           openlec examples/designs/counter.v --revised counter_syn.v --top counter --iterations 0
           openlec examples/designs/counter.v --revised counter_syn.v --top counter --iterations 0 --reset rst
+      - name: CLI smoke test (multiplier netlist, must finish quickly)
+        timeout-minutes: 5
+        run: |
+          yosys -q -p "read_verilog examples/designs/mac_unit.v; synth -top mac_unit; write_verilog -noattr mac_syn.v"
+          openlec examples/designs/mac_unit.v --revised mac_syn.v --top mac_unit
       - name: CLI smoke test (EQY backend)
         if: matrix.yosys == 'latest'
         run: |

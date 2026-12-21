@@ -7,6 +7,7 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel
 
+from openlec.engine.proof_steps import DEFAULT_PART_TIMEOUT_SECONDS
 from openlec.models.schemas import VerificationContext
 
 DEFAULT_TIMEOUT_SECONDS = 3600.0
@@ -27,6 +28,8 @@ class OpenLECConfig(BaseModel):
     verbose: bool = False
     yosys_exec: str = "yosys"
     timeout_seconds: float | None = DEFAULT_TIMEOUT_SECONDS  # per Yosys call; None = no limit
+    part_timeout_seconds: float | None = DEFAULT_PART_TIMEOUT_SECONDS  # None = no limit
+    jobs: int | None = None  # None = up to 4, by CPU count
     bmc_depth: int = 10
     reset_signal: str | None = None
     reset_active_low: bool = False
@@ -49,6 +52,8 @@ class OpenLECConfig(BaseModel):
             delay_budget_ns=self.delay_budget_ns,
             power_budget_uw=self.power_budget_uw,
             verbose=self.verbose,
+            part_timeout_seconds=self.part_timeout_seconds,
+            jobs=self.jobs,
             bmc_depth=self.bmc_depth,
             reset_signal=self.reset_signal,
             reset_active_low=self.reset_active_low,

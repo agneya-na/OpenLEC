@@ -219,11 +219,23 @@ installed, falls back to EQY. EQY, SBY and their solvers come with the
 the executable.
 
 Sequential designs: pass the reset with `--reset <port>` (add `--reset-active-low`
-for an active-low reset). The counterexample search then asserts the reset in the
-first cycle and explores only states reachable from reset, and it also runs after
+for an active-low reset). The counterexample search then starts with unknown
+registers, asserts the reset in the first cycle and explores only states reachable
+from it, and it also runs after
 a successful induction proof, so designs that differ right after reset (for example
 in a reset value) are reported NOT equivalent. Without `--reset`, the search starts
-from an all-zero state. `--bmc-depth N` sets how many cycles it explores (default 10).
+from an all-zero state, which some designs cannot be in (for example one-hot state
+machines), so a counterexample may then be a false alarm. `--bmc-depth N` sets how many
+cycles it explores (default 10; 3 cycles are always searched first).
+
+Larger designs: signals and registers with the same name on both sides split the check
+into small proofs. Logic that is equal on both sides is merged first, and what is left is
+proven for the whole design or, if that takes too long, signal by signal, `--jobs N` at a
+time (default: up to 4). `--part-timeout SECONDS` (default 60, `0` for no limit) limits
+each of these proofs and the counterexample search. When something cannot be proven, the
+result is `Abort` and the report lists the unproven signals and the golden registers that
+have no match in the revised design. State machines that synthesis re-encoded are a common
+reason: `synth -nofsm` in Yosys keeps their encoding.
 
 `--iterations` (default 0) runs that many Yosys optimization passes after the check,
 each re-verified against the golden design. Each Yosys run is limited to `--timeout`

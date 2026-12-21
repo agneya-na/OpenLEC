@@ -24,6 +24,7 @@ from openlec.engine.design_source import (
     collect_source,
     is_plain,
 )
+from openlec.engine.proof_steps import DEFAULT_PART_TIMEOUT_SECONDS
 from openlec.engine.sta import PORT_NAME_RE
 from openlec.engine.yosys_runner import YosysRunner
 
@@ -100,6 +101,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--timeout", type=float, default=None, metavar="SECONDS",
         help=f"Limit for each Yosys run (default: {DEFAULT_TIMEOUT_SECONDS:g}; 0 = no limit)",
     )
+    lec.add_argument(
+        "--part-timeout", type=float, default=None, metavar="SECONDS",
+        help="Limit for each proof step after setup, and for the counterexample search "
+        f"(default: {DEFAULT_PART_TIMEOUT_SECONDS:g}; 0 = no limit). Signals that run out "
+        "of time are listed as unproven",
+    )
+    lec.add_argument("--jobs", type=int, default=None, metavar="N",
+                     help="Proof steps to run at the same time (default: up to 4)")
     sta = parser.add_argument_group(
         "standard cells, timing and power",
         "With --liberty, gate-level netlists that use these cells can be checked, "
@@ -202,6 +211,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "revised", revised_files, args.revised_filelists, args.revised_filelists_rel, args
         )
         timeout = float(_pick(args.timeout, file_cfg, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
+        part_timeout = float(_pick(args.part_timeout, file_cfg, "part_timeout_seconds",
+                                   DEFAULT_PART_TIMEOUT_SECONDS))
         config = OpenLECConfig(
             rtl_file=str(golden.files[0]),
             revised_file=str(revised.files[0]) if revised else None,
@@ -213,6 +224,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             verbose=args.verbose,
             yosys_exec=file_cfg.get("yosys_path") or "yosys",
             timeout_seconds=timeout if timeout > 0 else None,
+            part_timeout_seconds=part_timeout if part_timeout > 0 else None,
+            jobs=_pick(args.jobs, file_cfg, "jobs", None),
             bmc_depth=_pick(args.bmc_depth, file_cfg, "bmc_depth", 10),
             reset_signal=_pick(args.reset, file_cfg, "reset", None),
             reset_active_low=_pick(args.reset_active_low, file_cfg, "reset_active_low", False),
@@ -235,6 +248,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise _UsageError("--reset-active-low needs --reset")
         if timeout < 0:
             raise _UsageError("--timeout must be 0 (no limit) or more")
+        if part_timeout < 0:
+            raise _UsageError("--part-timeout must be 0 (no limit) or more")
+        if config.jobs is not None and config.jobs < 1:
+            raise _UsageError("--jobs must be 1 or more")
         if args.upf and not Path(args.upf).exists():
             raise _UsageError(f"UPF file not found: {args.upf}")
         _check_sta_options(config)

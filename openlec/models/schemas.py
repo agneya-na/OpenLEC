@@ -14,6 +14,8 @@ from openlec.models.upf_models import UPFCheckResult, UPFIntent
 if TYPE_CHECKING:  # engine imports models, so only import for type checking
     from openlec.engine.design_source import DesignSource
 
+MAX_NAMES = 20  # signal names listed per line in the text report
+
 
 @dataclass
 class VerificationContext:
@@ -35,6 +37,10 @@ class VerificationContext:
     bmc_depth: int = 10
     reset_signal: str | None = None
     reset_active_low: bool = False
+    # Limit for each proof step after setup (None = only the Yosys timeout), and
+    # how many of them run at the same time (None = up to 4, by CPU count).
+    part_timeout_seconds: float | None = 60.0
+    jobs: int | None = None
     # "auto" (built-in flow, then EQY if installed and needed), "native" or "eqy".
     lec_backend: str = "auto"
     eqy_exec: str = "eqy"
@@ -94,6 +100,22 @@ class VerificationReport:
     def accepted_steps(self) -> list[OptimizationStep]:
         return [s for s in self.steps if s.verdict is StepVerdict.ACCEPT]
 
+    @staticmethod
+    def _unproven_lines(result: LECResult) -> list[str]:
+        lines: list[str] = []
+        for title, names in (("Unproven signals", result.unproven_signals),
+                             ("Golden registers with no match in the revised design",
+                              result.unmatched_registers)):
+            if names:
+                more = f" (+{len(names) - MAX_NAMES} more)" if len(names) > MAX_NAMES else ""
+                lines.append(f"{title}: {', '.join(names[:MAX_NAMES])}{more}")
+        if result.unmatched_registers:
+            lines.append(
+                "  Renamed or re-encoded registers (for example state machines) keep the logic "
+                "around them from being proven. With Yosys, `synth -nofsm` keeps the encoding."
+            )
+        return lines
+
     def to_text(self) -> str:
         bar = "=" * 62
         lines = [
@@ -109,6 +131,7 @@ class VerificationReport:
             lines.append(f"Revised: {self.revised_file or self.golden_file}")
         if self.lec_result:
             lines.append(f"LEC    : {self.lec_result.verdict.value} - {self.lec_result.message}")
+            lines += self._unproven_lines(self.lec_result)
             if self.lec_result.counterexample:
                 lines.append("Counterexample:")
                 lines.append(self.lec_result.counterexample)

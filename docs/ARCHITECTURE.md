@@ -57,13 +57,19 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
 2. `PowerIntentAgent` runs structural UPF checks; a failed isolation check
    **halts** the pipeline (an un-isolated switched domain is a hard error).
 3. `EquivalenceAgent` runs `LECEngine` (Conformal: `COMPARE` / `ANALYZE ABORT`).
-   Each design is loaded into its own Yosys design (`design -stash`) and
-   flattened, then the `equiv_make/simple/induct/status` flow tries to prove
-   every compare point. If points stay unproven, a miter of the two designs is
-   bounded-model-checked (`sat -seq N -enable_undef`, all-zero initial state) to look for a
-   concrete counterexample. With `--reset`, that check asserts the reset in
-   cycle 1 instead of starting from all-zero, and it also runs after a
-   successful proof as the base case that `equiv_induct` does not check.
+   Each design is loaded into its own Yosys design (`design -stash`), flattened
+   and lowered to simple gates; `equiv_make` then pairs signals by name. Each
+   pair is a compare point and also cuts the logic. ABC merges logic that is
+   equal on both sides, which settles most points. `engine/proof_steps.py` works
+   on the rest from files saved at that stage: induction over the whole design,
+   an X-aware check, and, if the induction ran out of time, one proof per signal
+   (several at a time). Each step has its own limit (`--part-timeout`), and a
+   step that fails or cannot be read never counts as a proof.
+   If points stay unproven, a miter of the two designs is bounded-model-checked
+   (`sat -seq N -enable_undef`, 3 cycles first, then the full depth) to look for
+   a concrete counterexample, from an all-zero state. With `--reset`, that check
+   starts from unknown registers and asserts the reset in cycle 1, and it also
+   runs after a successful proof as the base case that induction does not check.
    With `--engine eqy` (or `auto`, when the built-in flow is inconclusive and
    EQY is installed) the check runs in `EqyEngine` instead: EQY partitions the
    designs and proves each partition with SymbiYosys (`abc pdr`, unbounded).
@@ -96,7 +102,7 @@ with stubs (see `tests/test_agents.py`).
 |---|---|
 | `READ DESIGN -golden` / `-revised` | `rtl_file` / `--revised` (or `-f`/`-F` and `--revised-f`/`--revised-F` file lists) → `ParsingAgent` + Yosys `read_verilog [-sv] -I -D` |
 | `READ POWER INTENT` | `UPFParser.parse()` |
-| `COMPARE` / `ANALYZE SETUP` | `LECEngine.run_equivalence_check()` (`equiv_make/simple/induct/status`) |
+| `COMPARE` / `ANALYZE SETUP` | `LECEngine.run_equivalence_check()` (`equiv_make`, ABC merging, `ProofSteps`) |
 | `ANALYZE ABORT` | miter + `sat` BMC counterexample search; `LECVerdict.ABORT` + `abort_points` |
 | `CHECK LOWPOWER CELLS` / `COMPARE POWER CONSISTENCY` | `UPFChecker` rule families |
 | `REPORT LOWPOWER VERIFICATION` | `ReportingAgent` / `VerificationReport` |

@@ -126,7 +126,7 @@ class _Runner:
             "SAT proof finished - no model found: SUCCESS!\n",
         ]
 
-    def run_script(self, script):
+    def run_script(self, script, limit_seconds=None):
         return self.outputs.pop(0)
 
 
