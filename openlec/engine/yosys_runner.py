@@ -74,7 +74,8 @@ class YosysRunner:
         try:
             logger.debug("Executing Yosys script: %s", script_path)
             returncode, stdout, stderr = run_tool(
-                [self.yosys_bin, "-s", script_path],
+                # Forward slashes: yowasp-yosys does not take Windows separators.
+                [self.yosys_bin, "-s", Path(script_path).as_posix()],
                 name="Yosys",
                 timeout_seconds=self.timeout_seconds,
                 cancel=self.cancel,
