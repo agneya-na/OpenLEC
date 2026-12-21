@@ -1,0 +1,119 @@
+name: Release
+
+# A tag such as v0.2.0 publishes; a manual run only builds and tests.
+# Setup and steps: docs/RELEASING.md
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test the package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: The tag must match openlec.__version__
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(python -c "import openlec; print(openlec.__version__)")
+          test "v$version" = "$GITHUB_REF_NAME" || {
+            echo "::error::tag $GITHUB_REF_NAME, but openlec.__version__ is $version"; exit 1; }
+      - name: Build
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Install the wheel and check a design
+        run: |
+          wheel=$(ls dist/*.whl)
+          python -m pip install "${wheel}[yosys]"
+          mkdir "$HOME/check" && cp -r examples "$HOME/check/" && cd "$HOME/check"
+          openlec examples/designs/counter.v --top counter --reset rst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  windows-app:
+    name: Build OpenLEC.exe
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: ./scripts/build_windows_exe.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe
+          path: dist/OpenLEC.exe
+          if-no-files-found: error
+
+  pypi:
+    name: Publish to PyPI
+    if: github.ref_type == 'tag'
+    needs: [build, windows-app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write  # PyPI trusted publishing: no stored token
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  container:
+    name: Publish the container image
+    if: github.ref_type == 'tag'
+    needs: [pypi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build, check and push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/agneya-na/openlec
+        run: |
+          docker build -t "$IMAGE:${GITHUB_REF_NAME#v}" -t "$IMAGE:latest" .
+          docker run --rm -v "$PWD:/work" "$IMAGE:latest" \
+            examples/designs/counter.v --top counter --reset rst
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$IMAGE"
+
+  github-release:
+    name: Create the GitHub release
+    if: github.ref_type == 'tag'
+    needs: [pypi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" \
+            --title "OpenLEC $GITHUB_REF_NAME" --generate-notes

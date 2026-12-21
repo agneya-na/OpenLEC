@@ -17,6 +17,7 @@ from pathlib import Path
 
 from openlec.agents.orchestrator import AgenticOrchestrator
 from openlec.engine.design_source import DesignSource, collect_source, is_plain
+from openlec.engine.pip_yosys import find_pip_yosys
 from openlec.engine.yosys_runner import YosysRunner
 from openlec.models.schemas import VerificationContext, VerificationReport
 
@@ -86,6 +87,9 @@ def yosys_candidates() -> list[Path]:
             roots.append(Path(local) / "oss-cad-suite")
     for root in roots:
         candidates += [root / "bin" / name for name in names]
+    pip_yosys = find_pip_yosys()
+    if pip_yosys:
+        candidates.append(Path(pip_yosys))
     return candidates
 
 
@@ -115,7 +119,8 @@ def yosys_version(yosys: Path) -> str:
     """'Yosys 0.71 (...)', or raise InputError if it cannot be run."""
     try:
         out = subprocess.run(
-            [str(yosys), "-V"], capture_output=True, text=True, timeout=30,
+            [str(yosys), "-V"], capture_output=True, text=True,
+            timeout=300,  # yowasp-yosys compiles itself on its first run
             env=yosys_environment(yosys), check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -138,7 +143,7 @@ def resolve_yosys(path: str) -> Path:
         raise InputError(
             "Yosys was not found. Install it (e.g. the OSS CAD Suite from "
             "https://github.com/YosysHQ/oss-cad-suite-build/releases) and pick yosys.exe "
-            "under 'Yosys' in the Settings section."
+            "under 'Yosys' in the Settings section, or run: pip install \"openlec[yosys]\"."
         )
     return found
 

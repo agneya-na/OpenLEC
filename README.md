@@ -73,7 +73,7 @@ OpenLEC is designed as an SDK-like infrastructure for building verification flow
 
 ```text
 OpenLEC/
-├── .github/workflows/ci.yml
+├── .github/workflows/  # ci.yml, release.yml
 ├── README.md
 ├── LICENSE
 ├── pyproject.toml
@@ -81,7 +81,7 @@ OpenLEC/
 ├── Dockerfile
 ├── Makefile
 ├── config/
-├── docs/               # ARCHITECTURE.md, UPF_SUPPORT.md, quickstart.md
+├── docs/               # ARCHITECTURE.md, UPF_SUPPORT.md, RELEASING.md, quickstart.md
 ├── openlec/
 │   ├── __init__.py
 │   ├── cli.py
@@ -116,26 +116,28 @@ OpenLEC/
 
 Before running OpenLEC, set up the runtime environment using one of the methods below.
 
-### Method 1: Local Installation (Recommended)
+### Method 1: pip (Recommended)
 
-Requires Python 3.10+ and Yosys on your host. EQY and OpenSTA are optional (see below).
+Needs Python 3.10+ and git. Works on Linux, macOS and Windows, and brings its own Yosys:
 
 ```bash
-# Ubuntu/Debian example
-sudo apt-get update && sudo apt-get install -y yosys
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install "openlec[yosys] @ git+https://github.com/agneya-na/OpenLEC"
+openlec --version
+```
 
-# Clone repo
+The `yosys` extra installs [YoWASP Yosys](https://yowasp.org/), a Yosys compiled to
+WebAssembly. Its first run takes about half a minute to prepare. A Yosys on your `PATH` is
+used instead when there is one, and is faster on large designs: `sudo apt-get install yosys`
+on Ubuntu/Debian, or the OSS CAD Suite below. On Linux, YoWASP Yosys cannot read designs
+stored in `/tmp`.
+
+To work on OpenLEC itself, or to run the examples below:
+
+```bash
 git clone https://github.com/agneya-na/OpenLEC.git && cd OpenLEC
-
-# Virtual environment
 python3 -m venv .venv && source .venv/bin/activate
-
-# Install
-pip install -r requirements.txt
-pip install -e .
-
-# Verify
-openlec --help
+pip install -e ".[dev,yosys]"
 ```
 
 **Optional: EQY** (second equivalence engine). EQY, SymbiYosys and their solvers
