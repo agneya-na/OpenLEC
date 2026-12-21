@@ -10,6 +10,8 @@ import threading
 import time
 from pathlib import Path
 
+from openlec.engine.pip_yosys import INSTALL_HINT, is_pip_yosys, resolve_yosys
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,7 +61,7 @@ class YosysRunner:
         timeout_seconds: float | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
-        self.yosys_bin = yosys_bin
+        self.yosys_bin = resolve_yosys(yosys_bin)
         self.timeout_seconds = timeout_seconds
         # When set (e.g. by a Cancel button), the running Yosys is killed and
         # every later call raises YosysCancelled right away.
@@ -80,7 +82,8 @@ class YosysRunner:
         try:
             logger.debug("Executing Yosys script: %s", script_path)
             returncode, stdout, stderr = run_tool(
-                [self.yosys_bin, "-s", script_path],
+                # Forward slashes: yowasp-yosys does not take Windows separators.
+                [self.yosys_bin, "-s", Path(script_path).as_posix()],
                 name="Yosys",
                 timeout_seconds=min(limits, default=None),
                 cancel=self.cancel,
@@ -92,6 +95,8 @@ class YosysRunner:
             # Yosys reports errors on stdout (its log), not only on stderr.
             log = stdout + stderr
             errors = [ln.strip() for ln in log.splitlines() if "ERROR:" in ln]
+            if errors and is_pip_yosys(self.yosys_bin) and "/tmp/" in errors[0]:
+                errors.append("yowasp-yosys cannot read files in /tmp; move them elsewhere")
             detail = "; ".join(errors) or stderr.strip() or f"exit code {returncode}"
             logger.debug("Yosys execution failed: %s", detail)  # callers report it
             raise YosysError(f"Yosys execution failed: {detail}", log=log)
@@ -126,7 +131,8 @@ def run_tool(
             **new_group,  # type: ignore[call-overload]
         )
     except FileNotFoundError:
-        raise YosysError(f"{name} binary '{cmd[0]}' not found in PATH.") from None
+        hint = f" To fix this, {INSTALL_HINT}" if name == "Yosys" else ""
+        raise YosysError(f"{name} binary '{cmd[0]}' not found in PATH.{hint}") from None
 
     deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
     while True:

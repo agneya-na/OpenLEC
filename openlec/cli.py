@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from openlec import __version__
 from openlec.agents.orchestrator import AgenticOrchestrator
 from openlec.agents.reporting_agent import ReportingAgent
 from openlec.config import (
@@ -49,6 +50,7 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser.add_argument("--version", action="version", version=f"OpenLEC {__version__}")
     parser.add_argument(
         "rtl_files", nargs="*", metavar="rtl_file", help="Golden RTL/netlist file(s)"
     )
