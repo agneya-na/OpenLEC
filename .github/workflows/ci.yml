@@ -88,6 +88,22 @@ jobs:
         run: |
           yosys -q -p "read_verilog examples/designs/mac_unit.v; synth -top mac_unit; write_verilog -noattr mac_syn.v"
           openlec examples/designs/mac_unit.v --revised mac_syn.v --top mac_unit
+      - name: Example core (PicoRV32 vs its netlist, and a buggy netlist)
+        if: matrix.python == '3.12' && matrix.yosys == 'apt'
+        run: |
+          rtl=examples/cores/picorv32/picorv32.v
+          synth="hierarchy -check -top picorv32; script examples/cores/synth_keep_names.ys"
+          check="--top picorv32 --reset resetn --reset-active-low"
+          yosys -q -p "read_verilog $rtl; $synth; write_verilog -noattr picorv32_syn.v"
+          openlec $rtl --revised picorv32_syn.v $check
+          sed "s/alu_out = reg_op1 ^ reg_op2;/alu_out = reg_op1 | reg_op2;/" $rtl > picorv32_bug.v
+          if cmp -s $rtl picorv32_bug.v; then echo "the bug was not inserted"; exit 1; fi
+          yosys -q -p "read_verilog picorv32_bug.v; $synth; write_verilog -noattr picorv32_bug_syn.v"
+          if openlec $rtl --revised picorv32_bug_syn.v $check > picorv32_bug.txt; then
+            echo "a wrong ALU operation was not caught"; exit 1
+          fi
+          cat picorv32_bug.txt
+          grep -q "^Unproven signals: alu_out" picorv32_bug.txt
       - name: CLI smoke test (EQY backend)
         if: matrix.yosys == 'latest'
         run: |
