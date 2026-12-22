@@ -71,6 +71,9 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    the induction ran out of time, one proof per signal (several at a time).
    Each step has its own limit (`--part-timeout`), and a step that fails or
    cannot be read never counts as a proof.
+   If an internal signal (not a register or an output) stays unproven, the designs
+   are paired again without it: synthesis may change such a signal where its value
+   does not matter.
    If points stay unproven, a miter of the two designs is bounded-model-checked
    (`sat -seq N -enable_undef`, 3 cycles first, then the full depth) to look for
    a concrete counterexample, from an all-zero state. With `--reset`, that check

@@ -539,3 +539,28 @@ def test_missing_reset_is_found(tmp_path):
     result = engine.run_equivalence_check(golden, revised, "top")
 
     assert result.verdict is LECVerdict.NONEQUIVALENT
+
+
+HOLD = """\
+module top(input clk, input rst, input en, input [3:0] d, output reg [3:0] q);
+    wire [3:0] n = {n};
+    always @(posedge clk) q <= rst ? 4'd0 : n;
+endmodule
+"""
+
+
+@requires_yosys
+@pytest.mark.parametrize(("revised_n", "verdict"), [
+    # Synthesis may change `n` while `rst` hides it.
+    ("{4{~rst}} & (en ? d : q)", LECVerdict.EQUIVALENT),
+    ("{4{~rst}} & (en ? d : ~q)", LECVerdict.NONEQUIVALENT),
+])
+def test_internal_signal_may_differ_where_it_does_not_matter(tmp_path, revised_n, verdict):
+    golden = _write(tmp_path, "g.v", HOLD.replace("{n}", "en ? d : q"))
+    revised = _write(tmp_path, "r.v", HOLD.replace("{n}", revised_n))
+
+    result = LECEngine(reset=ResetSpec("rst")).run_equivalence_check(golden, revised, "top")
+
+    assert result.verdict is verdict
+    if verdict is LECVerdict.NONEQUIVALENT:
+        assert result.unproven_signals == ["n[3:0]"]
