@@ -26,5 +26,4 @@ the workflow by hand from the Actions tab.
 
 The workflow stops if the tag and `__version__` differ. A version uploaded to PyPI can never
 be uploaded again, so fix a mistake with a new version number. After the first release, make
-the container image public under the repository's *Packages*, and shorten the README's install
-command to `pip install "openlec[yosys]"`.
+the container image public under the repository's *Packages*.
