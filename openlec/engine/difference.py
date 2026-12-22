@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openlec.engine.design_source import DesignSource
-from openlec.engine.proof_steps import PAIRED, signal_name
+from openlec.engine.proof_steps import PAIRED, Points, signal_name
 from openlec.engine.yosys_runner import YosysRunner, quote_path
 
 MAX_SOURCE_LINES = 60
@@ -54,16 +54,22 @@ class SourceLine:
 
 
 def find_example(
-    runner: YosysRunner, workdir: Path, point: str, signal: str,
+    runner: YosysRunner, workdir: Path, points: Points, signal: str,
     registers: Iterable[str], limit_seconds: float | None = None,
 ) -> Example | None:
-    """A case where the compare point differs, or None if Yosys finds none."""
+    """A case where ``signal``, one bit, differs, or None if Yosys finds none.
+
+    ``points``: all compare points of the pairing.
+    """
+    name = signal_name(signal)
+    # All bits of the signal, or the others would have no value.
+    cells = " ".join(f"equiv/c:{p}" for p, bit in points.items() if signal_name(bit) == name)
     miter = quote_path(workdir / "miter.il")
     # Not "-trigger", which crashes Yosys 0.72.
     log = runner.run_script(
         f"read_rtlil {quote_path(workdir / PAIRED)}\n"
-        f"select -set point equiv/c:{point}\n"
-        "equiv_miter -cmp -undef miter @point\n"
+        f"select -set points {cells}\n"
+        "equiv_miter -cmp -undef miter @points\n"
         "hierarchy -top miter\n"
         "opt_clean\n"
         f"write_rtlil {miter}\n"
@@ -75,13 +81,12 @@ def find_example(
     outputs = dict.fromkeys(re.findall(r"^miter/(cmp_\S+)\s*$", log, re.MULTILINE))
     if f"cmp_{signal}" not in outputs:
         return None
-    others = [name for name in outputs if name != f"cmp_{signal}"]
+    others = [o for o in outputs if signal_name(o) != f"cmp_{name}"]
     selections = [f"select -set same miter/o:{_pattern('cmp_' + signal)}\n"]
     selections += [
-        f"select -set other{i} miter/o:{_pattern(name)}\n" for i, name in enumerate(others)
+        f"select -set other{i} miter/o:{_pattern(o)}\n" for i, o in enumerate(others)
     ]
     equal = "".join(f"-set @other{i} 1 " for i in range(len(others)))
-    name = signal_name(signal)
     registered = name in set(registers)
     # A register starts equal in both designs; the second cycle shows the difference.
     start = "-set-at 1 @same 1 " if registered else ""

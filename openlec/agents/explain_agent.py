@@ -58,13 +58,13 @@ QUICK_SECONDS = 20.0  # simple changes are tried this long before asking the mod
 
 FIND_SYSTEM = """\
 A formal tool proved that a revised hardware design differs from its golden Verilog in one \
-signal. You get the golden source lines behind that signal and one case with the values. The \
+signal. You get the golden source lines behind that signal and up to 3 cases with the values. The \
 revised source is not available. Find out what the revised design computes instead.
-"analysis": at most 80 words. Start at the signal. Name the source line that is active in this \
-case, then the line that computes its operand, and so on down to the inputs. Then say what is \
+"analysis": at most 80 words. Start at the signal. Name the source line that is active in the \
+first case, then the line that computes its operand, and so on down to the inputs. Then say what is \
 probably different there.
 "guesses": 4 different one-line changes to the golden source that turn the golden value into the \
-revised value in this case. Simple operator changes were tried already. Give changes such as: \
+revised value in every case. Simple operator changes were tried already. Give changes such as: \
 an extra or missing constant (+ 1, - 1), a missing or extra operand, \
 other bits of a signal, swapped branches. "line" is the number shown, "code" is the full new text \
 of that line. Never repeat the golden line."""
@@ -85,7 +85,7 @@ FIND_SCHEMA = {
 }
 SUMMARY_SYSTEM = """\
 A revised hardware design has a bug. A formal tool proved that it behaves exactly as if one line \
-of the golden Verilog were changed as shown. In at most 60 words, tell a hardware engineer what \
+of the golden Verilog were changed as shown. In one sentence, tell a hardware engineer what \
 the change does and in which situation the result is wrong. Use only the facts given."""
 SUMMARY_SCHEMA = {
     "type": "object", "properties": {"summary": {"type": "string", "maxLength": 500}}, "required": ["summary"],
@@ -130,6 +130,8 @@ class _Explainer:
         self.tried: set[tuple[SourceLine, str]] = set()
         self.skip: set[str] = set()  # internal signals that are not compared
         self.unequal: set[str] = set()  # signals that are open without any edit
+        self.all_points: Points = {}  # of the current pairing
+        self.more_cases: list[Example] = []  # for the model
         self.confirmed = False
 
     def left(self) -> float:
@@ -143,6 +145,7 @@ class _Explainer:
         }
         logger.info("Explain: looking for a concrete case")
         log, points = self._pair(self.golden, self.folder)
+        self.all_points = points
         points = {k: v for k, v in points.items() if signal_name(v) in wanted}
         points = self._steps(self.folder, len(points)).merge(points) or points
         internal = internal_signals(log, points)
@@ -160,6 +163,7 @@ class _Explainer:
         self.skip = internal
         self.tried.clear()
         log, points = self._pair(self.golden, self.folder)
+        self.all_points = points
         points = self._steps(self.folder, len(points)).run(points)
         self.unequal = {signal_name(bit) for bit in points.values()}
         again = self._explain(log, points)
@@ -207,21 +211,33 @@ class _Explainer:
 
     def _example(self, points: Points, registers: set[str]) -> Example | None:
         """The case with the fewest inputs among the first bits of a few signals."""
-        first: dict[str, tuple[str, str]] = {}
-        for point, bit in points.items():
-            first.setdefault(signal_name(bit), (point, bit))
+        first: dict[str, str] = {}
+        for bit in points.values():
+            first.setdefault(signal_name(bit), bit)
+        found = self._examples(islice(first.values(), MAX_SIGNALS), registers)
+        best = min(found, key=lambda e: len(e.inputs), default=None)
+        self.more_cases = []
+        if best and self.model:  # one case fits many explanations
+            bits = [b for b in points.values()
+                    if signal_name(b) == best.name and b != best.signal]
+            self.more_cases = self._examples(dict.fromkeys([*bits[:1], *bits[-1:]]), registers)
+        return best
+
+    def _examples(self, bits: Iterable[str], registers: set[str]) -> list[Example]:
         examples = []
-        for point, bit in islice(first.values(), MAX_SIGNALS):
+        for bit in bits:
             limit = min(self.ctx.part_timeout_seconds or self.left(), self.left())
             try:
-                examples.append(
-                    find_example(self.runner, self.folder, point, bit, registers, limit)
-                )
+                example = find_example(
+                    self.runner, self.folder, self.all_points, bit, registers, limit)
             except YosysCancelled:
                 raise
             except RuntimeError as exc:
                 logger.info("Explain: no case for %s: %s", bit, exc)
-        return min((e for e in examples if e), key=lambda e: len(e.inputs), default=None)
+                continue
+            if example:
+                examples.append(example)
+        return examples
 
     # -------------------------------------------------------------- search
     def _search(self, example: Example, lines: list[SourceLine]
@@ -247,7 +263,8 @@ class _Explainer:
              ) -> tuple[list[Edit], list[SourceLine]]:
         assert self.model is not None
         logger.info("Explain: asking %s", self.model.model)
-        prompt = _case(example) + "\nGolden source lines:\n" + "\n".join(
+        cases = "\n".join(_case(case) for case in (example, *self.more_cases))
+        prompt = cases + "\nGolden source lines:\n" + "\n".join(
             f"{number}: {line.text}" for number, line in sorted(numbers.items())
         )
         if wrong:
@@ -320,9 +337,9 @@ class _Explainer:
         except OllamaError as exc:
             self.notes = [f"AI model not used: {exc}"]
             return []
-        # Small models tend to go on and repeat the prompt, or add more JSON.
+        # Small models are least reliable after the first sentence.
         text = _plain(str(answer.get("summary", "")).split("{")[0])
-        text = " ".join(re.split(r"(?<=[.!?])\s+", text)[:2])
+        text = re.split(r"(?<=[.!?])\s+", text)[0]
         return [f"AI summary ({self.model.model}, may contain mistakes): {text}"] if text else []
 
 

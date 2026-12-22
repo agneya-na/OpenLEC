@@ -198,7 +198,7 @@ def test_model_guess_is_reported_only_when_yosys_confirms_it(tmp_path, capsys, o
     assert "a - b" not in output.out
     assert "AI summary (m, may contain mistakes): The sum is" in output.out
     assert "\x1b" not in output.out
-    assert "3 too large. Always.\n" in output.out
+    assert "3 too large.\n" in output.out
     assert "3: wire [3:0] sum = a + b;" in ollama.requests[0]["messages"][1]["content"]
 
 
@@ -216,6 +216,10 @@ def test_wrong_model_answers_are_not_shown_as_the_cause(tmp_path, capsys, ollama
     assert "No one-line change explains the difference" in output.out
     assert "The designs are equal" not in output.out
     assert "sum = b" not in output.out
+    # Whole values, not only the compared bit.
+    for golden, revised in re.findall(r"golden sum = 4'h(.)\nrevised sum = 4'h(.)",
+                                      ollama.requests[0]["messages"][1]["content"]):
+        assert (int(golden, 16) + 3) % 16 == int(revised, 16)
 
 
 @requires_yosys
