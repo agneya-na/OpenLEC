@@ -153,11 +153,15 @@ class ProofSteps:
         self.jobs = jobs
         self.log = ""
 
+    def merge(self, points: Points) -> Points | None:
+        """Step 1 alone: points still open, or None when it did not finish."""
+        save = f"write_rtlil {quote_path(self.workdir / MERGED)}\n"
+        return self._step(points, PAIRED, _MERGE + save, "merging equal logic")
+
     def run(self, points: Points) -> Points:
         """Try to prove the points; returns those that are still open."""
         self._progress(points)
-        save = f"write_rtlil {quote_path(self.workdir / MERGED)}\n"
-        merged = self._step(points, PAIRED, _MERGE + save, "merging equal logic")
+        merged = self.merge(points)
         design = PAIRED if merged is None else MERGED
         left = points if merged is None else merged
         if not left:

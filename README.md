@@ -37,7 +37,8 @@ OpenLEC is **Python-first and modular**: each step of the flow is a small agent 
 - **SAT-Based LEC Flow Integration:** Yosys `equiv_*` style flow integration for equivalence checking, with [EQY](https://github.com/YosysHQ/eqy) as a second engine for unbounded, partitioned proofs.
 - **Standard-cell netlists and real timing:** Liberty cell models for gate-level LEC, and OpenSTA for slack, critical path and power.
 - **IEEE 1801 UPF Support:** Structural parsing, consistency checks of the UPF file, and a check that the netlist really isolates and retains what the UPF asks for.
-- **Agent pipeline:** a fixed sequence of Python agents (parse, UPF, LEC, timing, power, optimize, report) with acceptance gates. Decisions follow fixed rules; no LLM or learned model is involved yet.
+- **Agent pipeline:** a fixed sequence of Python agents (parse, UPF, LEC, timing, power, optimize, report) with acceptance gates. Decisions follow fixed rules; no AI model ever decides PASS or FAIL.
+- **Explained failures:** `--explain` shows where the designs differ and which RTL line is behind it, with a free AI model that runs on your own computer. Yosys checks every suggestion.
 - **Python-Native SDK:** Fast prototyping for EDA algorithms and verification flows.
 - **Tapeout-Oriented Design:** Built to evolve toward real low-power signoff-style flows.
 
@@ -295,6 +296,44 @@ openlec examples/designs/power_gated.v --revised gated_syn.v --top power_gated \
 
 Rules and limits: [docs/UPF_SUPPORT.md](https://github.com/agneya-na/OpenLEC/blob/main/docs/UPF_SUPPORT.md).
 
+### Explaining a failed check (optional local AI)
+
+`--explain` shows one concrete case in which the designs differ, and searches for the golden
+RTL line that the revised design implements differently:
+
+```text
+Explanation:
+  big differs: golden big = 0, revised = 1, for example with
+    a=8'h4e, b=8'h4e
+    (other signals 0; the case starts from any state, so it may not be reachable)
+  Confirmed by Yosys: the revised design behaves as if the golden line
+    t.v:11: assign big = a > b;
+  were
+    assign big = a >= b;
+  With that change all outputs and registers match.
+```
+
+OpenLEC first tries other operators, constants and signals on the lines behind the signal. If that
+finds nothing within 20 seconds, it asks a language model that runs on your computer, which can
+point to a line and suggest other changes. It is free: install [Ollama](https://ollama.com), then
+
+```bash
+ollama pull qwen3.5:4b     # once, a few GB
+openlec rtl.v --revised netlist.v --top top --reset rst --explain
+```
+
+- **The model decides nothing.** PASS/FAIL is fixed before it is asked. Each suggestion is
+  made in a temporary copy of the golden design and checked by Yosys, and only one that makes
+  the signal match is shown. Your files are never changed. The line starting with
+  `AI summary` is the model's own, unchecked explanation and can be wrong.
+- **Your RTL stays on your computer.** The lines behind the signal go to Ollama on
+  `localhost`. OpenLEC prints a warning if `--ai-url` names another computer or
+  `--ai-model` is one of Ollama's cloud models.
+- **Without a model:** `--ai-model none`, or no Ollama installed. The case, the lines and the
+  simple changes are still there.
+- **Limits:** only bugs that equal a change of one line are confirmed; for others the report
+  lists the lines to look at. The search ends after about 10 minutes.
+
 ### Multi-file and SystemVerilog designs
 
 SystemVerilog is read with Yosys's built-in `read_verilog -sv`, which covers only part of
@@ -388,9 +427,9 @@ automatically, or you can pick `yosys.exe` under **Yosys**.
 - Read simulation activity (VCD/SAIF) for power.
 - Add multi-file netlist partitioning and distributed checks.
 - Improve reporting outputs (HTML/PDF).
-- Agentic AI layer (planned direction): LLM agents that plan the verification flow,
-  explain counterexamples in terms of RTL lines, and propose optimizations that the
-  LEC, timing and power gates then verify. Local open-source models supported.
+- Agentic AI layer: failures are explained with a local open-source model today
+  (`--explain`). Planned: agents that plan the verification flow and propose
+  optimizations that the LEC, timing and power gates then verify.
 
 ---
 
