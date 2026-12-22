@@ -78,6 +78,36 @@ _LIST_REGISTERS = (
 _PLAIN_REGISTERS = "opt_expr\nopt_clean\nopt -nodffe -nosdff\ndffunmap\n"
 
 
+def _free_start_cell(name: str, clock: str = "") -> str:
+    """Techmap rule: a flip-flop without an initial value starts with a free 0 or 1."""
+    port, pin = (f"{clock}, ", f".{clock}({clock}), ") if clock else ("", "")
+    return (
+        f"module \\{name} ({port}D, Q);\n"
+        f"input {port}D; output Q;\n"
+        "parameter _TECHMAP_WIREINIT_Q_ = 1'bx;\n"
+        "wire _TECHMAP_FAIL_ = _TECHMAP_WIREINIT_Q_ !== 1'bx;\n"
+        "wire openlec_start, q;\n"
+        "(* init = 1'b0 *) wire started;\n"
+        "\\$anyseq #(.WIDTH(1)) start (.Y(openlec_start));\n"
+        f"\\{name} state ({pin}.D(D), .Q(q));\n"
+        f"\\{name} flag ({pin}.D(1'b1), .Q(started));\n"
+        "assign Q = started ? q : openlec_start;\n"
+        "endmodule\n"
+    )
+
+
+_FREE_START_RULES = (
+    "read_verilog -icells <<OPENLEC_RULES\n"
+    + _free_start_cell("$_DFF_P_", "C")
+    + _free_start_cell("$_DFF_N_", "C")
+    + _free_start_cell("$_FF_")
+    + "OPENLEC_RULES\ndesign -stash free_start\n"
+)
+_FREE_START = (
+    "dffunmap\nsimplemap t:$dff t:$ff\ntechmap -max_iter 1 -map %free_start\n"
+)
+
+
 class LECEngine:
     """
     SAT-based Logic Equivalence Checking using Yosys.
@@ -114,11 +144,13 @@ class LECEngine:
     # ------------------------------------------------------------------ scripts
     @staticmethod
     def _load_pair_script(
-        golden: NetlistLike, revised: NetlistLike, top: str, for_proof: bool = False
+        golden: NetlistLike, revised: NetlistLike, top: str, for_proof: bool = False,
+        free_start: bool = False,
     ) -> str:
         """READ DESIGN + ANALYZE SETUP: load each side in isolation as `gold` / `gate`.
 
         ``for_proof`` also lists the golden registers and simplifies the flip-flops.
+        ``free_start`` lets the registers of the revised design start with any 0 or 1.
         """
 
         def prepare(design: NetlistLike, stash: str) -> str:
@@ -132,11 +164,13 @@ class LECEngine:
                 + "async2sync\n"
                 + (_PLAIN_REGISTERS if for_proof else "")
                 + "opt_clean\n"
-                f"design -stash {stash}\n"
+                + (_FREE_START if free_start and stash == "gate" else "")
+                + f"design -stash {stash}\n"
             )
 
         return (
-            prepare(golden, "gold")
+            (_FREE_START_RULES if free_start else "")
+            + prepare(golden, "gold")
             + prepare(revised, "gate")
             + f"design -copy-from gold -as gold {top}\n"
             + f"design -copy-from gate -as gate {top}\n"
@@ -171,12 +205,16 @@ class LECEngine:
     def _refute_script(
         self, golden: NetlistLike, revised: NetlistLike, top: str, depth: int | None = None
     ) -> str:
-        # After a reset, registers it does not set are unknown (X), as in a real
-        # start-up; a golden X matches anything, so they cannot cause a false alarm.
-        start = "-set-init-zero" if self.reset is None else "-set-init-undef"
-        return self._load_pair_script(golden, revised, top) + (
+        # After a reset, registers it does not set are unknown, as in a real start-up.
+        # In the golden design they are X, which matches anything. In the revised
+        # design they are any 0 or 1: X would spread through gates such as
+        # (q & a) | (q & ~a), which always equals q, and cause a false alarm.
+        free = self.reset is not None
+        start = "-set-init-undef -set-def @starts" if free else "-set-init-zero"
+        return self._load_pair_script(golden, revised, top, free_start=free) + (
             "miter -equiv -flatten -make_assert -make_outputs -ignore_gold_x gold gate miter\n"
             "hierarchy -top miter\n"
+            + ("select -set starts w:*openlec_start*\n" if free else "") +
             # -enable_undef is required by -ignore_gold_x: without it the SAT model
             # is 2-valued, every golden 0 bit matches the X mask, and mismatches
             # where the golden output is 0 are silently ignored.

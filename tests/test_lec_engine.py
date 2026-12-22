@@ -502,3 +502,40 @@ def test_lec_names_a_register_without_a_match(tmp_path):
     log = LECEngine(runner)._native_check(golden, renamed, "top").yosys_log
 
     assert unmatched_registers(log) == ["state"]
+
+
+UNRESET = """\
+module top(input clk, input rst, input d, output reg q, output y);
+    reg a;
+    always @(posedge clk) a <= a ^ d;
+    always @(posedge clk) if (rst) q <= 1'b0; else q <= d;
+    assign y = {y};
+endmodule
+"""
+
+
+@requires_yosys
+@pytest.mark.parametrize(("revised_y", "verdict"), [
+    ("(q & a) | (q & ~a)", LECVerdict.EQUIVALENT),  # q, whatever `a` starts with
+    ("q & a", LECVerdict.NONEQUIVALENT),
+])
+def test_register_without_reset_is_unknown_but_not_a_mismatch(tmp_path, revised_y, verdict):
+    golden, revised = tmp_path / "g.v", tmp_path / "r.v"
+    golden.write_text(UNRESET.replace("{y}", "q"))
+    revised.write_text(UNRESET.replace("{y}", revised_y))
+    engine = LECEngine(reset=ResetSpec("rst"))
+
+    assert engine.run_equivalence_check(golden, revised, "top").verdict is verdict
+
+
+@requires_yosys
+def test_missing_reset_is_found(tmp_path):
+    golden, revised = tmp_path / "g.v", tmp_path / "r.v"
+    text = UNRESET.replace("{y}", "q")
+    golden.write_text(text)
+    revised.write_text(text.replace("if (rst) q <= 1'b0; else q <= d;", "q <= rst ? q : d;"))
+    engine = LECEngine(reset=ResetSpec("rst"))
+
+    result = engine.run_equivalence_check(golden, revised, "top")
+
+    assert result.verdict is LECVerdict.NONEQUIVALENT
