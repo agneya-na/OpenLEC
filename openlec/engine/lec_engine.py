@@ -38,6 +38,7 @@ import logging
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 from openlec.engine.design_source import NetlistLike, as_source
@@ -45,10 +46,13 @@ from openlec.engine.eqy_engine import EqyEngine
 from openlec.engine.proof_steps import (
     DEFAULT_PART_TIMEOUT_SECONDS,
     END_MARK,
+    OUTPUTS_MARK,
     PAIRED,
     REGISTERS_MARK,
     WIRES_MARK,
+    Points,
     ProofSteps,
+    internal_signals,
     signal_ranges,
     unmatched_registers,
     unproven_points,
@@ -60,6 +64,7 @@ from openlec.models.schemas import VerificationContext
 logger = logging.getLogger(__name__)
 
 DEFAULT_BMC_DEPTH = 10
+MAX_PAIRINGS = 4  # times to pair the designs, each time without more internal signals
 SHORT_BMC_DEPTH = 3  # searched first
 BACKENDS = ("auto", "native", "eqy")
 
@@ -68,10 +73,13 @@ _STATUS_RE = re.compile(r"Of those cells (\d+) are proven and (\d+) are unproven
 _CEX_FOUND = "SAT proof finished - model found: FAIL!"
 _CEX_TABLE_RE = re.compile(r"^[ \t]*Time[ \t]+Signal Name", re.MULTILINE)
 
-# Public names of the wires that registers drive.
+# Public names of the wires that registers drive, and of the outputs.
 _LIST_REGISTERS = (
     f"log {REGISTERS_MARK}\n"
     "select -list t:$*dff* t:$_*DFF* %u %co1:+[Q] w:* %i\n"
+    f"log {END_MARK}\n"
+    f"log {OUTPUTS_MARK}\n"
+    "select -list o:*\n"
     f"log {END_MARK}\n"
 )
 # Plain flip-flops: the Yosys SAT passes do not model enable and reset pins.
@@ -177,10 +185,19 @@ class LECEngine:
         )
 
     def _prove_script(
-        self, golden: NetlistLike, revised: NetlistLike, top: str, workdir: Path
+        self, golden: NetlistLike, revised: NetlistLike, top: str, workdir: Path,
+        skip: Iterable[str] = (),
     ) -> str:
-        """Pair up compare points, lower the logic to gates, and save the result."""
+        """Pair up compare points, lower the logic to gates, and save the result.
+
+        ``skip``: signals that are not paired, although both designs have the name.
+        """
+        # Signals are paired by name, so a private name leaves them out. "[" is
+        # special in Yosys patterns; "?" stands for any character.
+        patterns = [re.sub(r"[^\w.$]", "?", name) for name in sorted(skip)]
+        hidden = " ".join(f"gate/w:{pattern}" for pattern in patterns)
         return self._load_pair_script(golden, revised, top, for_proof=True) + (
+            (f"rename -hide {hidden}\n" if hidden else "") +
             "equiv_make gold gate equiv\n"
             "hierarchy -top equiv\n"
             "opt_clean\n"
@@ -305,7 +322,12 @@ class LECEngine:
                                    self.jobs)
                 points = steps.run(points)
                 unproven = len(points)
+                proven_total = self._prove_without_internal(
+                    golden_rtl, revised_rtl, top_module, workdir, prove_log, points
+                )
                 prove_log += steps.log
+                if proven_total is not None:
+                    total, unproven, points = proven_total, 0, {}
 
         signals = signal_ranges(points.values())
         unmatched = unmatched_registers(prove_log) if unproven else []
@@ -380,6 +402,41 @@ class LECEngine:
             unmatched_registers=unmatched,
             yosys_log=log,
         )
+
+    def _prove_without_internal(
+        self, golden: NetlistLike, revised: NetlistLike, top: str, workdir: Path,
+        log: str, points: Points,
+    ) -> int | None:
+        """Prove the designs without the internal signals that are not equal.
+
+        Synthesis may change an internal signal in cases where its value does not
+        matter, for example while a reset is active. Such a signal must not be a
+        compare point: the outputs and registers decide. Returns the number of
+        compare points when all are proven, else None.
+        """
+        skip: set[str] = set()
+        for _ in range(MAX_PAIRINGS - 1):
+            internal = internal_signals(log, points) - skip
+            if not internal:
+                return None
+            skip |= internal
+            logger.info("LEC: comparing again without internal signals: %s",
+                        ", ".join(sorted(skip)[:10]))
+            try:
+                log = self.runner.run_script(
+                    self._prove_script(golden, revised, top, workdir, skip)
+                )
+            except YosysTimeout:
+                return None
+            total, unproven = self._parse_status(log)
+            still = unproven_points(log)
+            if not total or unproven is None or still is None:
+                return None
+            steps = ProofSteps(self.runner, workdir, total, self.part_timeout_seconds, self.jobs)
+            points = steps.run(still) if still else still
+            if not points:
+                return total
+        return None
 
     def _refute(self, golden: NetlistLike, revised: NetlistLike, top: str) -> tuple[str, int]:
         """Search for a counterexample; returns the log and the depth searched.

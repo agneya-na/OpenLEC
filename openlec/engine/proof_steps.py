@@ -41,6 +41,7 @@ _MERGE = (
 )
 
 REGISTERS_MARK = "OPENLEC-GOLDEN-REGISTERS"
+OUTPUTS_MARK = "OPENLEC-OUTPUTS"
 WIRES_MARK = "OPENLEC-WIRES"
 END_MARK = "OPENLEC-END"
 
@@ -73,6 +74,13 @@ def _bit_name(sig: str) -> str:
     return base.removesuffix("_gold") + index
 
 
+def signal_name(bit: str) -> str:
+    """"acc[3]" -> "acc"."""
+    match = _BIT_RE.match(bit)
+    assert match is not None
+    return match.group(1)
+
+
 def signal_ranges(bits: Iterable[str]) -> list[str]:
     """["a[0]", "a[1]", "b"] -> ["a[1:0]", "b"], sorted by name."""
     indexes: dict[str, set[int]] = {}
@@ -102,6 +110,19 @@ def _marked_names(log: str, mark: str) -> set[str]:
     return {ln.strip().split("/", 1)[1] for ln in lines if "/" in ln and "$" not in ln}
 
 
+def golden_registers(log: str) -> set[str]:
+    """Names of the golden registers that the setup script lists."""
+    return _marked_names(log, REGISTERS_MARK)
+
+
+def internal_signals(log: str, points: Points) -> set[str]:
+    """Names among the points that are neither a register nor an output of the golden design."""
+    outputs = _marked_names(log, OUTPUTS_MARK)
+    if not outputs:  # the list is missing, so nothing is known to be internal
+        return set()
+    return {signal_name(bit) for bit in points.values()} - outputs - golden_registers(log)
+
+
 def unmatched_registers(log: str) -> list[str]:
     """Golden registers that ``equiv_make`` found no equally named partner for.
 
@@ -109,7 +130,7 @@ def unmatched_registers(log: str) -> list[str]:
     one only leaves ``x_gold``.
     """
     wires = _marked_names(log, WIRES_MARK)
-    registers = _marked_names(log, REGISTERS_MARK)
+    registers = golden_registers(log)
     return sorted(r for r in registers if f"{r}_gold" in wires and r not in wires)
 
 
