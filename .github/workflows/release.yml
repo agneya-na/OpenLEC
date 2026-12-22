@@ -111,9 +111,13 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - name: Create
+      - name: Create the release if it isn't there yet, then attach the files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" \
-            --title "OpenLEC $GITHUB_REF_NAME" --generate-notes
+          # The release already exists when the tag was made on GitHub's "New release" page.
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "OpenLEC $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber
