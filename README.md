@@ -95,6 +95,7 @@ OpenLEC/
 ├── packaging/          # PyInstaller entry point + requirements for OpenLEC.exe
 ├── scripts/            # build_windows_exe.ps1
 ├── examples/
+│   ├── cores/          # third-party cores (PicoRV32), each under its own licence
 │   ├── designs/        # includes sv/: multi-file SystemVerilog example + file list
 │   ├── liberty/        # small demo standard-cell library (not a real process)
 │   ├── upf/
@@ -339,6 +340,21 @@ Example: a SystemVerilog design split across files with a shared include:
 ```bash
 openlec -F examples/designs/sv/accum_top.f --top accum_top
 ```
+
+### Example: a real CPU core
+
+[`examples/cores/`](examples/cores/README.md) has the PicoRV32 RISC-V core and its UART
+(third-party code, ISC licence). OpenLEC proves the whole core equivalent to its gate-level
+netlist, 1791 compare points in about a minute:
+
+```bash
+yosys -p "read_verilog examples/cores/picorv32/picorv32.v; hierarchy -check -top picorv32; script examples/cores/synth_keep_names.ys; write_verilog -noattr picorv32_syn.v"
+openlec examples/cores/picorv32/picorv32.v --revised picorv32_syn.v --top picorv32 --reset resetn --reset-active-low
+```
+
+The netlist comes from a script that keeps register names and widths. A netlist from plain
+`synth` is not fully proven yet; see the
+[limits](examples/cores/README.md#known-limit-netlists-from-plain-synth).
 
 ### Method 3: Desktop app (Windows `OpenLEC.exe`)
 

@@ -1,0 +1,23 @@
+# Gate-level synthesis that keeps every register's name and width.
+#
+# Load a design and set its top module first, for example:
+#   yosys -p "read_verilog rtl.v; hierarchy -check -top TOP; script synth_keep_names.ys; write_verilog -noattr netlist.v"
+#
+# OpenLEC pairs registers by name. Yosys's `synth` also removes register bits that
+# never change, which narrows a register so that it no longer pairs with the RTL.
+# This script leaves those optimizations out: the result is larger than a `synth`
+# netlist, but every register can be paired.
+proc
+flatten
+opt_expr
+opt_clean
+memory -nomap
+opt_clean
+memory_map
+opt_expr
+opt_clean
+techmap
+opt_expr
+simplemap
+abc -g simple
+opt_clean
