@@ -7,6 +7,7 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel
 
+from openlec.engine.ollama import DEFAULT_MODEL, DEFAULT_URL
 from openlec.engine.proof_steps import DEFAULT_PART_TIMEOUT_SECONDS
 from openlec.models.schemas import VerificationContext
 
@@ -42,6 +43,9 @@ class OpenLECConfig(BaseModel):
     clock_period_ns: float | None = None  # None = the delay budget
     input_activity: float = 0.1
     sta_exec: str = "sta"
+    explain: bool = False
+    ai_model: str = DEFAULT_MODEL  # empty or "none" = without a model
+    ai_url: str = DEFAULT_URL
 
     def to_context(self) -> VerificationContext:
         return VerificationContext(
@@ -67,6 +71,9 @@ class OpenLECConfig(BaseModel):
             clock_period_ns=self.clock_period_ns,
             input_activity=self.input_activity,
             sta_exec=self.sta_exec,
+            explain=self.explain,
+            ai_model="" if self.ai_model == "none" else self.ai_model,
+            ai_url=self.ai_url,
         )
 
 

@@ -291,15 +291,20 @@ class LECEngine:
             )
         return self.eqy.run_equivalence_check(golden, revised, top)
 
+    def pair(self, golden: NetlistLike, revised: NetlistLike, top: str, workdir: Path,
+             limit_seconds: float | None = None, skip: Iterable[str] = ()) -> str:
+        """Save the paired designs in ``workdir`` for ``ProofSteps``; returns the log."""
+        return self.runner.run_script(
+            self._prove_script(golden, revised, top, workdir, skip), limit_seconds
+        )
+
     def _native_check(
         self, golden_rtl: NetlistLike, revised_rtl: NetlistLike, top_module: str
     ) -> LECResult:
         with tempfile.TemporaryDirectory(prefix="openlec_lec_") as tmp:
             workdir = Path(tmp)
             try:
-                prove_log = self.runner.run_script(
-                    self._prove_script(golden_rtl, revised_rtl, top_module, workdir)
-                )
+                prove_log = self.pair(golden_rtl, revised_rtl, top_module, workdir)
             except (RuntimeError, ValueError) as exc:  # Yosys failure or bad design source
                 return self._failure("LEC setup failed", exc)
 
@@ -423,9 +428,7 @@ class LECEngine:
             logger.info("LEC: comparing again without internal signals: %s",
                         ", ".join(sorted(skip)[:10]))
             try:
-                log = self.runner.run_script(
-                    self._prove_script(golden, revised, top, workdir, skip)
-                )
+                log = self.pair(golden, revised, top, workdir, skip=skip)
             except YosysTimeout:
                 return None
             total, unproven = self._parse_status(log)

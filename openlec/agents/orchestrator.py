@@ -5,6 +5,7 @@ import logging
 
 from openlec.agents import BaseAgent
 from openlec.agents.equivalence_agent import EquivalenceAgent
+from openlec.agents.explain_agent import ExplainAgent
 from openlec.agents.optimization_agent import OptimizationAgent
 from openlec.agents.parsing_agent import ParsingAgent
 from openlec.agents.power_agent import PowerAgent
@@ -27,6 +28,7 @@ class AgenticOrchestrator:
             PowerIntentAgent(),
             PowerNetlistAgent(self.runner),
             EquivalenceAgent(self.runner),
+            ExplainAgent(self.runner),
             TimingAgent(self.runner),
             PowerAgent(self.runner),
             OptimizationAgent(self.runner),
@@ -35,10 +37,9 @@ class AgenticOrchestrator:
 
     def run_verification_flow(self) -> VerificationReport:
         for agent in self.agents:
+            if self.ctx.halted and not agent.runs_after_halt:
+                continue
             logger.info("Running agent: %s", agent.name)
             self.ctx = agent.execute(self.ctx)
-            if self.ctx.halted and not isinstance(agent, ReportingAgent):
-                ReportingAgent().execute(self.ctx)  # always emit a report
-                break
         assert self.ctx.report is not None
         return self.ctx.report

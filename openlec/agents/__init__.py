@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 class BaseAgent(ABC):
     name: str = "base"
+    runs_after_halt: bool = False
 
     @abstractmethod
     def execute(self, ctx: VerificationContext) -> VerificationContext:

@@ -26,6 +26,7 @@ from openlec.engine.design_source import (
     collect_source,
     is_plain,
 )
+from openlec.engine.ollama import DEFAULT_MODEL, DEFAULT_URL, OllamaClient
 from openlec.engine.proof_steps import DEFAULT_PART_TIMEOUT_SECONDS
 from openlec.engine.sta import PORT_NAME_RE
 from openlec.engine.yosys_runner import YosysRunner
@@ -118,6 +119,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     lec.add_argument("--jobs", type=int, default=None, metavar="N",
                      help="Proof steps to run at the same time (default: up to 4)")
+    explain = parser.add_argument_group(
+        "explain a failed equivalence check",
+        "Shows one concrete case, and searches for the golden line that the revised design "
+        "implements differently. A local AI model (Ollama) helps to find it; only a change "
+        "that Yosys proves is reported. PASS/FAIL never depends on the model.",
+    )
+    explain.add_argument("--explain", action="store_true", default=None,
+                         help="Explain why the designs do not match")
+    explain.add_argument("--ai-model", default=None, metavar="NAME",
+                         help=f"Ollama model (default: {DEFAULT_MODEL}; none = without AI)")
+    explain.add_argument("--ai-url", default=None, metavar="URL",
+                         help=f"Ollama address (default: {DEFAULT_URL}). RTL lines of the "
+                         "design are sent there")
     sta = parser.add_argument_group(
         "standard cells, timing and power",
         "With --liberty, gate-level netlists that use these cells can be checked, "
@@ -201,6 +215,19 @@ def _check_sta_options(config: OpenLECConfig) -> None:
         raise _UsageError("--input-activity must be between 0 and 1")
 
 
+def _check_ai_options(config: OpenLECConfig) -> None:
+    if not config.explain or config.ai_model in ("", "none"):
+        return
+    try:
+        client = OllamaClient(config.ai_url, config.ai_model)
+    except ValueError as exc:
+        raise _UsageError(str(exc)) from None
+    if not client.is_local:
+        where = "Ollama's cloud" if "cloud" in config.ai_model else client.host
+        print(f"openlec: warning: RTL lines of the design will be sent to {where}",
+              file=sys.stderr)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
@@ -247,6 +274,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             clock_period_ns=_pick(args.clock_period, file_cfg, "clock_period_ns", None),
             input_activity=_pick(args.input_activity, file_cfg, "input_activity", 0.1),
             sta_exec=_pick(args.sta, file_cfg, "sta_path", "sta"),
+            explain=_pick(args.explain, file_cfg, "explain", False),
+            ai_model=_pick(args.ai_model, file_cfg, "ai_model", DEFAULT_MODEL),
+            ai_url=_pick(args.ai_url, file_cfg, "ai_url", DEFAULT_URL),
         )
         if config.lec_backend not in ("auto", "native", "eqy"):
             raise _UsageError(f"engine must be auto, native or eqy (got '{config.lec_backend}')")
@@ -267,6 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.upf and not Path(args.upf).exists():
             raise _UsageError(f"UPF file not found: {args.upf}")
         _check_sta_options(config)
+        _check_ai_options(config)
     except (_UsageError, DesignSourceError) as exc:
         print(f"openlec: error: {exc}", file=sys.stderr)
         return 2

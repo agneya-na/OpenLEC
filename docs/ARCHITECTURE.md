@@ -89,6 +89,12 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    `ABORT` (setup error, timeout, or unproven without a counterexample) and
    `INCONCLUSIVE` (no compare points) are recorded but do not halt — the final
    verdict still fails.
+   With `--explain`, `ExplainAgent` then runs on a failed check, also after a halt. It
+   cannot change the result. `engine/difference.py` lets Yosys find one case for an
+   unproven signal and collects the golden lines behind it; `engine/ollama.py` optionally
+   asks a local model which line is implemented differently; `engine/rtl_edits.py` makes
+   one-line changes, each in a temporary copy of the golden design. A change is reported
+   only if the signal then passes the same proof steps.
 4. `TimingAgent` / `PowerAgent` fill `DesignMetrics`. With `--liberty`, the
    design is mapped to the library's cells and timed with OpenSTA (`StaEngine`:
    worst slack, critical path, power at a fixed input activity, area). Without

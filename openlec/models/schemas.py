@@ -56,6 +56,12 @@ class VerificationContext:
     input_activity: float = 0.1
     sta_exec: str = "sta"
 
+    # Explain a failed equivalence check, with a local model unless ai_model is empty.
+    explain: bool = False
+    explain_seconds: float = 600.0
+    ai_model: str = ""
+    ai_url: str = "http://localhost:11434"
+
     # Produced along the flow
     upf_intent: UPFIntent | None = None
     golden_netlist: DesignSource | Path | str | None = None
@@ -68,6 +74,7 @@ class VerificationContext:
     halted: bool = False
     halt_reason: str = ""
     warnings: list[str] = field(default_factory=list)  # shown in the report
+    explanation: list[str] = field(default_factory=list)
     report: VerificationReport | None = None
 
     def reset_spec(self) -> ResetSpec | None:
@@ -89,6 +96,7 @@ class VerificationReport:
     # Non-blocking notes, e.g. heuristic delay/power estimates over budget.
     warnings: list[str] = field(default_factory=list)
     lec_result: LECResult | None = None
+    explanation: list[str] = field(default_factory=list)
     upf_checks: dict[str, UPFCheckResult] = field(default_factory=dict)
     metrics: DesignMetrics | None = None
     steps: list[OptimizationStep] = field(default_factory=list)
@@ -134,6 +142,8 @@ class VerificationReport:
         if self.lec_result:
             lines.append(f"LEC    : {self.lec_result.verdict.value} - {self.lec_result.message}")
             lines += self._unproven_lines(self.lec_result)
+            if self.explanation:
+                lines += ["Explanation:", *(f"  {text}" for text in self.explanation)]
             if self.lec_result.counterexample:
                 lines.append("Counterexample:")
                 lines.append(self.lec_result.counterexample)

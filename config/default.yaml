@@ -10,6 +10,9 @@ openlec:
   bmc_depth: 10              # cycles the counterexample search explores
   # reset: rst               # top-level reset port for the bounded check
   # reset_active_low: false
+  # explain: true            # explain a failed check
+  # ai_model: qwen3.5:4b     # local Ollama model for --explain; none = without AI
+  # ai_url: http://localhost:11434
   iterations: 0              # optimization passes to try after the check
   delay_budget_ns: 10.0      # over budget is a warning
   power_budget_uw: 1000.0    # over budget is a warning
