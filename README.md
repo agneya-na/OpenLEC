@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/agneya-na/OpenLEC/main/docs/openlec_logo.png" alt="OpenLEC Logo" width="150" />
-</p>
-
-<h1 align="center">OpenLEC</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agneya-na/OpenLEC/main/docs/openlec_logo_dark.svg">
+    <img src="https://raw.githubusercontent.com/agneya-na/OpenLEC/main/docs/openlec_logo.png" alt="OpenLEC" width="380">
+  </picture>
+</h1>
 
 <p align="center">
   <b>Open-source Infrastructure for Low-Power LEC and UPF Verification</b><br>
@@ -41,6 +42,7 @@ OpenLEC is **Python-first and modular**: each step of the flow is a small agent 
 - **Tapeout-Oriented Design:** Built to evolve toward real low-power signoff-style flows.
 
 ### 🎉 News
+- **[2026-12]** 📦 **OpenLEC v0.2.0**: checks finish on larger designs and name what is not proven, SystemVerilog through slang, a netlist check against the UPF, and installation with one `pip` command.
 - **[2026-12]** ⏱️ Added [EQY](https://github.com/YosysHQ/eqy) as a second equivalence engine, Liberty input for standard-cell netlists, and OpenSTA timing and power.
 - **[2026-08]** 🚀 Released **OpenLEC v0.1.0** with Python agentic orchestrator and SAT-based LEC flow integration.
 - **[2026-07]** 🛡️ Added initial UPF (IEEE 1801) structural parser and isolation checks.
@@ -97,17 +99,7 @@ OpenLEC/
 │   ├── liberty/        # small demo standard-cell library (not a real process)
 │   ├── upf/
 │   └── run_demo.py
-└── tests/
-    ├── test_cli.py
-    ├── test_agents.py
-    ├── conftest.py
-    ├── test_lec_engine.py
-    ├── test_engine_passes.py
-    ├── test_design_source.py
-    ├── test_desktop.py
-    ├── test_eqy_engine.py
-    ├── test_sta.py
-    └── test_upf_parser.py
+└── tests/              # pytest suite
 ```
 
 ---
@@ -300,7 +292,7 @@ openlec examples/designs/power_gated.v --revised gated_syn.v --top power_gated \
 # UPF retention cells: PASS
 ```
 
-Rules and limits: [docs/UPF_SUPPORT.md](docs/UPF_SUPPORT.md).
+Rules and limits: [docs/UPF_SUPPORT.md](https://github.com/agneya-na/OpenLEC/blob/main/docs/UPF_SUPPORT.md).
 
 ### Multi-file and SystemVerilog designs
 
