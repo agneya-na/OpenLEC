@@ -74,7 +74,8 @@ UPFParser UPFChecker LECEngine TimingEst  PowerEst   Optimizer   (report)
    If points stay unproven, a miter of the two designs is bounded-model-checked
    (`sat -seq N -enable_undef`, 3 cycles first, then the full depth) to look for
    a concrete counterexample, from an all-zero state. With `--reset`, that check
-   starts from unknown registers and asserts the reset in cycle 1, and it also
+   starts from unknown registers (X in the golden design, any 0 or 1 in the
+   revised one) and asserts the reset in cycle 1, and it also
    runs after a successful proof as the base case that induction does not check.
    With `--engine eqy` (or `auto`, when the built-in flow is inconclusive and
    EQY is installed) the check runs in `EqyEngine` instead: EQY partitions the
