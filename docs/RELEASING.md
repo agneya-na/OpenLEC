@@ -18,9 +18,12 @@ the workflow by hand from the Actions tab.
 ## Each release
 
 1. Set `__version__` in `openlec/__init__.py` and merge it to `main`.
-2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+2. Tag that commit, in one of two ways:
+   - On GitHub, open *Releases > Draft a new release*, type the new tag `v0.2.0`, and publish.
+     The workflow then adds the files to that release.
+   - From a terminal: `git tag v0.2.0 && git push origin v0.2.0`.
+3. Approve the waiting `pypi` step in the workflow's run on the Actions tab.
 
 The workflow stops if the tag and `__version__` differ. A version uploaded to PyPI can never
 be uploaded again, so fix a mistake with a new version number. After the first release, make
-the container image public under the repository's *Packages*, and shorten the README's install
-command to `pip install "openlec[yosys]"`.
+the container image public under the repository's *Packages*.

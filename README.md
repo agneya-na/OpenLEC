@@ -118,11 +118,11 @@ Before running OpenLEC, set up the runtime environment using one of the methods 
 
 ### Method 1: pip (Recommended)
 
-Needs Python 3.10+ and git. Works on Linux, macOS and Windows, and brings its own Yosys:
+Needs Python 3.10+. Works on Linux, macOS and Windows, and brings its own Yosys:
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install "openlec[yosys] @ git+https://github.com/agneya-na/OpenLEC"
+pip install "openlec[yosys]"
 openlec --version
 ```
 
