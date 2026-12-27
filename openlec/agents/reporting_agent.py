@@ -8,6 +8,7 @@ from openlec.models.schemas import VerificationContext, VerificationReport
 
 class ReportingAgent(BaseAgent):
     name = "reporting"
+    runs_after_halt = True  # always emit a report
 
     def execute(self, ctx: VerificationContext) -> VerificationContext:
         failed = self._failed_gates(ctx)
@@ -21,7 +22,8 @@ class ReportingAgent(BaseAgent):
             summary = "Failed gates: " + "; ".join(failed)
         ctx.report = VerificationReport(
             passed=passed, summary=summary, warnings=warnings, lec_result=ctx.lec_result,
-            upf_checks=ctx.upf_checks, metrics=ctx.metrics, steps=ctx.steps,
+            explanation=ctx.explanation, upf_checks=ctx.upf_checks,
+            metrics=ctx.metrics, steps=ctx.steps,
             golden_file=str(ctx.golden_source or ctx.rtl_file),
             revised_file=str(
                 ctx.revised_source or ctx.revised_file or ctx.golden_source or ctx.rtl_file
